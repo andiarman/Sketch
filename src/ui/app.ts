@@ -581,7 +581,10 @@ export class SketchApp {
       streamline: this.customStreamline,
       taperStart: base.taperStart / zoomDiv,
       taperEnd: this.customTaper / zoomDiv,
-      maxOpacity: isSmudge ? Math.min(0.28, this.brushOpacity * 0.35) : this.brushOpacity * base.maxOpacity,
+      engine: isSmudge ? 'oil' : base.engine,
+      wetMix: isSmudge ? 0.92 : base.wetMix,
+      flow: isSmudge ? 0.85 : base.flow,
+      maxOpacity: isSmudge ? Math.min(0.68, this.brushOpacity * 0.75) : this.brushOpacity * base.maxOpacity,
       isEraser: this.toolMode === 'eraser'
     };
   }
@@ -1336,16 +1339,36 @@ export class SketchApp {
   }
 
   private renderLayersSheet(): void {
+    const allBlends: { id: BlendMode; label: string }[] = [
+      { id: 'source-over', label: 'Normal' },
+      { id: 'multiply', label: 'Multiply' },
+      { id: 'screen', label: 'Screen' },
+      { id: 'overlay', label: 'Overlay' },
+      { id: 'darken', label: 'Darken' },
+      { id: 'lighten', label: 'Lighten' },
+      { id: 'color-dodge', label: 'Color Dodge' },
+      { id: 'color-burn', label: 'Color Burn' },
+      { id: 'hard-light', label: 'Hard Light' },
+      { id: 'soft-light', label: 'Soft Light' },
+      { id: 'difference', label: 'Difference' },
+      { id: 'exclusion', label: 'Exclusion' },
+      { id: 'hue', label: 'Hue' },
+      { id: 'saturation', label: 'Saturation' },
+      { id: 'color', label: 'Color' },
+      { id: 'luminosity', label: 'Luminosity' }
+    ];
     const rows = this.layers.layers
       .map(
         (l, idx) => `
-      <div class="layer-row ${idx === this.layers.activeIndex ? 'active' : ''}" data-layer-idx="${idx}">
+      <div class="layer-row ${idx === this.layers.activeIndex ? 'active' : ''}" data-layer-idx="${idx}" style="${l.clippingMask ? 'margin-left:14px;' : ''}">
         <button class="pc-pill-btn" data-vis="${idx}">${l.visible ? '👁' : '✕'}</button>
         <button class="pc-pill-btn" data-alock="${idx}" title="Alpha Lock" style="${l.alphaLock ? 'background:var(--pc-accent);color:#fff' : ''}">🔒</button>
-        <span class="layer-name">${l.name}</span>
+        ${idx > 0 ? `<button class="pc-pill-btn" data-clip="${idx}" title="Clipping Mask" style="${l.clippingMask ? 'background:var(--pc-accent);color:#fff' : ''}">✂️</button>` : ''}
+        <button class="pc-pill-btn" data-ref="${idx}" title="Reference Layer (untuk Bucket Fill)" style="${l.isReference ? 'background:var(--pc-accent);color:#fff' : ''}">📌</button>
+        <span class="layer-name">${l.clippingMask ? '↳ ' : ''}${l.name}</span>
         <select data-blend="${idx}" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:5px;font-size:12px">
-          ${(['source-over', 'multiply', 'screen', 'overlay'] as BlendMode[])
-            .map((m) => `<option value="${m}" ${l.blendMode === m ? 'selected' : ''}>${m === 'source-over' ? 'Normal' : m}</option>`)
+          ${allBlends
+            .map((m) => `<option value="${m.id}" ${l.blendMode === m.id ? 'selected' : ''}>${m.label}</option>`)
             .join('')}
         </select>
       </div>`
@@ -1425,6 +1448,21 @@ export class SketchApp {
         this.layers.toggleAlphaLock(Number(btn.dataset.alock));
         this.renderLayersSheet();
         this.showToast('Alpha Lock toggled');
+      });
+    });
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-clip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const on = this.layers.toggleClippingMask(Number(btn.dataset.clip));
+        this.compositeAll();
+        this.renderLayersSheet();
+        this.showToast(on ? 'Clipping Mask ON' : 'Clipping Mask OFF');
+      });
+    });
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-ref]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const on = this.layers.toggleReferenceLayer(Number(btn.dataset.ref));
+        this.renderLayersSheet();
+        this.showToast(on ? 'Reference Layer ON' : 'Reference Layer OFF');
       });
     });
     this.sheetPanelEl.querySelectorAll<HTMLSelectElement>('[data-blend]').forEach((sel) => {
@@ -2381,6 +2419,8 @@ export class SketchApp {
           name: l.name,
           visible: l.visible,
           alphaLock: l.alphaLock,
+          clippingMask: l.clippingMask,
+          isReference: l.isReference,
           opacity: l.opacity,
           blendMode: l.blendMode,
           vectors: l.vectors,
@@ -2422,6 +2462,8 @@ export class SketchApp {
         target.name = s.name;
         target.visible = s.visible;
         target.alphaLock = Boolean(s.alphaLock);
+        target.clippingMask = Boolean(s.clippingMask);
+        target.isReference = Boolean(s.isReference);
         target.opacity = s.opacity;
         target.blendMode = s.blendMode;
         target.vectors = s.vectors ? [...s.vectors] : [];

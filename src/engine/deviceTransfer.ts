@@ -24,6 +24,8 @@ interface ManifestLayer {
   name: string;
   visible: boolean;
   alphaLock?: boolean;
+  clippingMask?: boolean;
+  isReference?: boolean;
   opacity: number;
   blendMode: BlendMode;
   vectors?: VectorStrokeItem[];
@@ -106,6 +108,8 @@ export async function encodeSketchBundle(payload: SavedSketchPayload): Promise<U
       name: layer.name,
       visible: layer.visible,
       alphaLock: layer.alphaLock,
+      clippingMask: layer.clippingMask,
+      isReference: layer.isReference,
       opacity: layer.opacity,
       blendMode: layer.blendMode,
       vectors: layer.vectors,
@@ -188,6 +192,8 @@ export function decodeSketchBundle(bundle: Uint8Array): {
       name: ml.name,
       visible: ml.visible,
       alphaLock: ml.alphaLock,
+      clippingMask: ml.clippingMask,
+      isReference: ml.isReference,
       opacity: ml.opacity,
       blendMode: ml.blendMode,
       vectors: ml.vectors,

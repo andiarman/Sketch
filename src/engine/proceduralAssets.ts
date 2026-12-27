@@ -1,14 +1,26 @@
 import type { BrushEngineKind } from './types';
+import { getWasmCore } from './wasmBridge';
 
 /**
- * Generator Tekstur Kuas, Stamp Sprite & Bunga Prosedural (0 KB asset eksternal).
- * Menghasilkan stamp sprite ter-cache untuk Pencil, Charcoal, Pastel, Watercolor,
- * Oil, Gouache, Marker, dan Spray agar tiap kuas memiliki karakter fisik yang nyata.
+ * Generator Tekstur Kuas, Stamp Sprite 256x256, World-Space Paper Grain,
+ * dan 16+ Shape Prosedural (0 KB asset eksternal).
  */
+
+export type StampShapeKind =
+  | Exclude<BrushEngineKind, 'ink' | 'sumie'>
+  | 'leaf'
+  | 'star'
+  | 'bokeh'
+  | 'halftone'
+  | 'splatter'
+  | 'cloud'
+  | 'mosaic'
+  | 'crack';
 
 const procPatternCache = new Map<string, CanvasPattern>();
 const stampSpriteCache = new Map<string, HTMLCanvasElement>();
-const MAX_STAMP_CACHE = 120;
+const MAX_STAMP_CACHE = 160;
+const STAMP_SIZE = 256;
 
 function makeRand(seedInit: number): () => number {
   let seed = seedInit % 2147483647;
@@ -20,10 +32,88 @@ function makeRand(seedInit: number): () => number {
 }
 
 /**
- * Menghasilkan offscreen stamp sprite 96x96 bertinta `color` untuk tiap jenis engine kuas.
+ * Menggeser hue & lightness warna hex secara cepat untuk Hue/Brightness Jitter per-stamp.
+ */
+export function shiftHexColor(hex: string, dHueDeg: number, dLight01: number): string {
+  if (Math.abs(dHueDeg) < 0.5 && Math.abs(dLight01) < 0.005) return hex;
+  let c = hex.replace('#', '');
+  if (c.length === 3) c = c.split('').map((ch) => ch + ch).join('');
+  if (c.length !== 6) return hex;
+
+  const r = parseInt(c.slice(0, 2), 16) / 255;
+  const g = parseInt(c.slice(2, 4), 16) / 255;
+  const b = parseInt(c.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  let l = (max + min) * 0.5;
+
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+
+  h = (((h * 360 + dHueDeg) % 360) + 360) % 360 / 360;
+  l = Math.max(0.02, Math.min(0.98, l + dLight01));
+
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+
+  let nr = l;
+  let ng = l;
+  let nb = l;
+  if (s > 0) {
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    nr = hue2rgb(p, q, h + 1 / 3);
+    ng = hue2rgb(p, q, h);
+    nb = hue2rgb(p, q, h - 1 / 3);
+  }
+  const toHex = (v: number) => Math.round(v * 255).toString(16).padStart(2, '0');
+  return `#${toHex(nr)}${toHex(ng)}${toHex(nb)}`;
+}
+
+/**
+ * Menerapkan World-Space Seamless Paper Grain 256x256 ke buffer stroke menggunakan Rust WASM.
+ */
+export function applyWorldGrainToBuffer(
+  ctx: CanvasRenderingContext2D,
+  originX: number,
+  originY: number,
+  depth01: number
+): void {
+  if (depth01 <= 0.01) return;
+  const wasm = getWasmCore();
+  if (!wasm) return;
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  if (w <= 0 || h <= 0) return;
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const ptr = wasm.alloc_pixel_buf(imgData.data.length);
+  new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length).set(imgData.data);
+  wasm.apply_world_grain_rgba(ptr, w, h, Math.round(originX), Math.round(originY), depth01);
+  imgData.data.set(new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length));
+  ctx.putImageData(imgData, 0, 0);
+}
+
+/**
+ * Menghasilkan offscreen stamp sprite 256x256 bertinta `color` untuk 16+ tipe kuas & shape.
  */
 export function getBrushStampSprite(
-  kind: Exclude<BrushEngineKind, 'ink' | 'sumie'>,
+  kind: StampShapeKind,
   color: string,
   variant = 0
 ): HTMLCanvasElement {
@@ -31,7 +121,7 @@ export function getBrushStampSprite(
   const cached = stampSpriteCache.get(key);
   if (cached) return cached;
 
-  const size = 96;
+  const size = STAMP_SIZE;
   const half = size * 0.5;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -43,130 +133,203 @@ export function getBrushStampSprite(
     kind.split('').reduce((acc, c) => acc * 31 + c.charCodeAt(0), 17) + (variant % 3) * 997
   );
 
-  // Gambar mask alpha putih terlebih dahulu
   ctx.fillStyle = '#ffffff';
 
   if (kind === 'pencil') {
-    // Inti grafit bertekstur kertas (butiran halus + celah serat kertas)
-    const grad = ctx.createRadialGradient(half, half, 2, half, half, half * 0.88);
+    const grad = ctx.createRadialGradient(half, half, 4, half, half, half * 0.88);
     grad.addColorStop(0, 'rgba(255,255,255,0.92)');
     grad.addColorStop(0.55, 'rgba(255,255,255,0.58)');
     grad.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
-    // Tambah butiran grafit tajam
     ctx.fillStyle = '#ffffff';
-    for (let i = 0; i < 240; i++) {
+    for (let i = 0; i < 420; i++) {
       const ang = rand() * Math.PI * 2;
       const dist = Math.pow(rand(), 0.72) * half * 0.86;
-      const r = 0.7 + rand() * 1.6;
+      const r = 1.2 + rand() * 3.2;
       ctx.globalAlpha = 0.35 + rand() * 0.65;
       ctx.beginPath();
       ctx.arc(half + Math.cos(ang) * dist, half + Math.sin(ang) * dist, r, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Pori kertas (destination-out) agar terasa seperti pensil di atas kertas bergigi
     ctx.globalCompositeOperation = 'destination-out';
-    for (let i = 0; i < 190; i++) {
-      const x = rand() * size;
-      const y = rand() * size;
+    for (let i = 0; i < 360; i++) {
       ctx.globalAlpha = 0.28 + rand() * 0.55;
-      ctx.fillRect(x, y, 1 + rand() * 2.4, 1 + rand() * 2.4);
+      ctx.fillRect(rand() * size, rand() * size, 2 + rand() * 5, 2 + rand() * 5);
     }
   } else if (kind === 'charcoal') {
-    // Arang kasar berpori dengan tepi berdebu
-    for (let i = 0; i < 320; i++) {
+    for (let i = 0; i < 540; i++) {
       const ang = rand() * Math.PI * 2;
       const dist = Math.pow(rand(), 0.65) * half * 0.92;
-      const r = 1.1 + rand() * 3.2;
+      const r = 2 + rand() * 7;
       ctx.globalAlpha = (1 - dist / half) * (0.35 + rand() * 0.65);
       ctx.beginPath();
       ctx.arc(half + Math.cos(ang) * dist, half + Math.sin(ang) * dist, r, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalCompositeOperation = 'destination-out';
-    for (let i = 0; i < 210; i++) {
-      const x = rand() * size;
-      const y = rand() * size;
+    for (let i = 0; i < 380; i++) {
       ctx.globalAlpha = 0.35 + rand() * 0.6;
       ctx.beginPath();
-      ctx.arc(x, y, 0.8 + rand() * 2.2, 0, Math.PI * 2);
+      ctx.arc(rand() * size, rand() * size, 1.5 + rand() * 5, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (kind === 'pastel') {
-    // Blok kapur pastel persegi panjang lembut dengan rongga serat kertas
     ctx.beginPath();
-    ctx.roundRect(12, 22, size - 24, size - 44, 10);
+    ctx.roundRect(28, 54, size - 56, size - 108, 22);
     ctx.fill();
-    for (let i = 0; i < 120; i++) {
-      const x = 10 + rand() * (size - 20);
-      const y = 16 + rand() * (size - 32);
+    for (let i = 0; i < 200; i++) {
       ctx.globalAlpha = 0.35 + rand() * 0.5;
-      ctx.fillRect(x, y, 1.5 + rand() * 3, 1.5 + rand() * 3);
+      ctx.fillRect(24 + rand() * (size - 48), 44 + rand() * (size - 88), 3 + rand() * 7, 3 + rand() * 7);
     }
     ctx.globalCompositeOperation = 'destination-out';
-    for (let i = 0; i < 260; i++) {
-      const x = rand() * size;
-      const y = rand() * size;
+    for (let i = 0; i < 420; i++) {
       ctx.globalAlpha = 0.4 + rand() * 0.55;
-      ctx.fillRect(x, y, 1.2 + rand() * 2.8, 1.2 + rand() * 2.8);
+      ctx.fillRect(rand() * size, rand() * size, 2.5 + rand() * 6, 2.5 + rand() * 6);
     }
   } else if (kind === 'watercolor') {
-    // Cat air: tengah lebih tipis, pinggir ada akumulasi pigmen (wet-edge bloom)
-    const grad = ctx.createRadialGradient(half, half, 4, half, half, half * 0.92);
+    const grad = ctx.createRadialGradient(half, half, 8, half, half, half * 0.92);
     grad.addColorStop(0, 'rgba(255,255,255,0.28)');
-    grad.addColorStop(0.62, 'rgba(255,255,255,0.36)');
-    grad.addColorStop(0.82, 'rgba(255,255,255,0.72)');
-    grad.addColorStop(0.94, 'rgba(255,255,255,0.25)');
+    grad.addColorStop(0.62, 'rgba(255,255,255,0.38)');
+    grad.addColorStop(0.83, 'rgba(255,255,255,0.74)');
+    grad.addColorStop(0.95, 'rgba(255,255,255,0.25)');
     grad.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
-    // Bercak pigmen organik
     ctx.fillStyle = '#ffffff';
-    for (let i = 0; i < 36; i++) {
+    for (let i = 0; i < 48; i++) {
       const ang = rand() * Math.PI * 2;
       const dist = rand() * half * 0.72;
       ctx.globalAlpha = 0.08 + rand() * 0.14;
       ctx.beginPath();
-      ctx.arc(half + Math.cos(ang) * dist, half + Math.sin(ang) * dist, 5 + rand() * 12, 0, Math.PI * 2);
+      ctx.arc(half + Math.cos(ang) * dist, half + Math.sin(ang) * dist, 12 + rand() * 30, 0, Math.PI * 2);
       ctx.fill();
     }
   } else if (kind === 'oil') {
-    // Helai bulu kuas cat minyak sejajar (bristle tuft)
-    const bristles = 16;
+    const bristles = 18;
     for (let i = 0; i < bristles; i++) {
-      const y = 14 + (i / (bristles - 1)) * (size - 28) + (rand() - 0.5) * 2.5;
-      const len = 44 + rand() * 34;
-      const x = half - len * 0.5 + (rand() - 0.5) * 6;
-      const thickness = 1.8 + rand() * 3.2;
-      ctx.globalAlpha = 0.42 + rand() * 0.58;
+      const y = 32 + (i / (bristles - 1)) * (size - 64) + (rand() - 0.5) * 6;
+      const len = 115 + rand() * 90;
+      const x = half - len * 0.5 + (rand() - 0.5) * 14;
+      const thickness = 4.5 + rand() * 8;
+      ctx.globalAlpha = 0.45 + rand() * 0.55;
       ctx.beginPath();
       ctx.roundRect(x, y - thickness * 0.5, len, thickness, thickness * 0.5);
       ctx.fill();
     }
   } else if (kind === 'gouache') {
-    // Sapuan gouache matte padat namun bertekstur bulu halus di tepi
-    ctx.globalAlpha = 0.92;
+    ctx.globalAlpha = 0.94;
     ctx.beginPath();
-    ctx.roundRect(14, 18, size - 28, size - 36, 14);
+    ctx.roundRect(34, 44, size - 68, size - 88, 32);
     ctx.fill();
     ctx.globalCompositeOperation = 'destination-out';
-    for (let i = 0; i < 24; i++) {
-      const y = 14 + rand() * (size - 28);
+    for (let i = 0; i < 36; i++) {
       ctx.globalAlpha = 0.16 + rand() * 0.28;
-      ctx.fillRect(10, y, size - 20, 1 + rand() * 1.6);
+      ctx.fillRect(24, 34 + rand() * (size - 68), size - 48, 2 + rand() * 4);
     }
   } else if (kind === 'marker') {
-    // Ujung spidol pahat (chisel nib)
-    ctx.globalAlpha = 0.95;
+    ctx.globalAlpha = 0.96;
     ctx.beginPath();
-    ctx.roundRect(12, 31, size - 24, size - 62, 6);
+    ctx.roundRect(28, 78, size - 56, size - 156, 14);
     ctx.fill();
+  } else if (kind === 'leaf') {
+    ctx.beginPath();
+    ctx.moveTo(26, half);
+    ctx.quadraticCurveTo(half, 34, size - 26, half);
+    ctx.quadraticCurveTo(half, size - 34, 26, half);
+    ctx.fill();
+  } else if (kind === 'star') {
+    const spikes = 5;
+    ctx.beginPath();
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? half * 0.85 : half * 0.34;
+      const a = (i * Math.PI) / spikes - Math.PI * 0.5;
+      if (i === 0) ctx.moveTo(half + Math.cos(a) * r, half + Math.sin(a) * r);
+      else ctx.lineTo(half + Math.cos(a) * r, half + Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else if (kind === 'bokeh') {
+    ctx.globalAlpha = 0.25;
+    ctx.beginPath();
+    ctx.arc(half, half, half * 0.82, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+  } else if (kind === 'halftone') {
+    const step = 36;
+    for (let y = 32; y < size - 24; y += step) {
+      for (let x = 32; x < size - 24; x += step) {
+        const d = Math.hypot(x - half, y - half) / (half * 0.9);
+        if (d < 1) {
+          ctx.globalAlpha = 1 - d * 0.5;
+          ctx.beginPath();
+          ctx.arc(x, y, Math.max(3, (1 - d) * 14), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  } else if (kind === 'splatter') {
+    for (let i = 0; i < 38; i++) {
+      const ang = rand() * Math.PI * 2;
+      const dist = Math.pow(rand(), 0.7) * half * 0.88;
+      const r = 3 + rand() * 18;
+      ctx.globalAlpha = 0.55 + rand() * 0.45;
+      ctx.beginPath();
+      ctx.arc(half + Math.cos(ang) * dist, half + Math.sin(ang) * dist, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'cloud') {
+    for (let i = 0; i < 14; i++) {
+      const ang = rand() * Math.PI * 2;
+      const dist = rand() * half * 0.48;
+      const r = 24 + rand() * 44;
+      const cx = half + Math.cos(ang) * dist;
+      const cy = half + Math.sin(ang) * dist;
+      const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
+      g.addColorStop(0, 'rgba(255,255,255,0.45)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'mosaic') {
+    for (let i = 0; i < 18; i++) {
+      ctx.save();
+      ctx.translate(40 + rand() * (size - 80), 40 + rand() * (size - 80));
+      ctx.rotate(rand() * Math.PI);
+      ctx.globalAlpha = 0.45 + rand() * 0.55;
+      const w = 16 + rand() * 34;
+      ctx.fillRect(-w * 0.5, -w * 0.5, w, w * (0.6 + rand() * 0.6));
+      ctx.restore();
+    }
+  } else if (kind === 'crack') {
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineCap = 'round';
+    for (let b = 0; b < 7; b++) {
+      let x = half;
+      let y = half;
+      let ang = (b / 7) * Math.PI * 2 + rand() * 0.4;
+      ctx.lineWidth = 4 + rand() * 5;
+      ctx.globalAlpha = 0.6 + rand() * 0.4;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let s = 0; s < 5; s++) {
+        ang += (rand() - 0.5) * 0.9;
+        x += Math.cos(ang) * 20;
+        y += Math.sin(ang) * 20;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
   } else {
     // Spray / Airbrush halus
-    const grad = ctx.createRadialGradient(half, half, 1, half, half, half * 0.95);
+    const grad = ctx.createRadialGradient(half, half, 2, half, half, half * 0.95);
     grad.addColorStop(0, 'rgba(255,255,255,0.95)');
     grad.addColorStop(0.35, 'rgba(255,255,255,0.45)');
     grad.addColorStop(0.75, 'rgba(255,255,255,0.1)');

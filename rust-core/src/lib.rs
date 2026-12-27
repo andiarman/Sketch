@@ -300,3 +300,146 @@ pub extern "C" fn detect_quick_shape_wasm(
 
     0
 }
+
+// ============================================================================
+// 4. World-Space Seamless Paper Grain 256x256 & Wet-Mix Pixel Ops (Rust WASM)
+// ============================================================================
+static mut GRAIN_256: [u8; 256 * 256] = [0; 256 * 256];
+static mut GRAIN_READY: bool = false;
+
+#[inline]
+fn hash2d(x: i32, y: i32, period: i32) -> f32 {
+    let px = ((x % period) + period) % period;
+    let py = ((y % period) + period) % period;
+    let mut h = (px as u32).wrapping_mul(374761393).wrapping_add((py as u32).wrapping_mul(668265263));
+    h = (h ^ (h >> 13)).wrapping_mul(1274126177);
+    ((h ^ (h >> 16)) & 0xffff) as f32 / 65535.0
+}
+
+fn value_noise_periodic(x: f32, y: f32, period: i32) -> f32 {
+    let xi = x.floor() as i32;
+    let yi = y.floor() as i32;
+    let fx = x - xi as f32;
+    let fy = y - yi as f32;
+    let u = fx * fx * (3.0 - 2.0 * fx);
+    let v = fy * fy * (3.0 - 2.0 * fy);
+    let a = hash2d(xi, yi, period);
+    let b = hash2d(xi + 1, yi, period);
+    let c = hash2d(xi, yi + 1, period);
+    let d = hash2d(xi + 1, yi + 1, period);
+    (a * (1.0 - u) + b * u) * (1.0 - v) + (c * (1.0 - u) + d * u) * v
+}
+
+fn ensure_grain_256() {
+    unsafe {
+        if GRAIN_READY {
+            return;
+        }
+        for y in 0..256 {
+            for x in 0..256 {
+                let fx = x as f32;
+                let fy = y as f32;
+                let n1 = value_noise_periodic(fx / 16.0, fy / 16.0, 16);
+                let n2 = value_noise_periodic(fx / 8.0, fy / 8.0, 32);
+                let n3 = value_noise_periodic(fx / 4.0, fy / 4.0, 64);
+                let fine = hash2d(x, y, 256);
+                let val = (n1 * 0.35 + n2 * 0.30 + n3 * 0.22 + fine * 0.13).clamp(0.0, 1.0);
+                GRAIN_256[(y as usize) * 256 + (x as usize)] = (val * 255.0) as u8;
+            }
+        }
+        GRAIN_READY = true;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn apply_world_grain_rgba(
+    ptr: *mut u8,
+    width: i32,
+    height: i32,
+    origin_x: i32,
+    origin_y: i32,
+    depth01: f32,
+) {
+    if width <= 0 || height <= 0 || depth01 <= 0.001 {
+        return;
+    }
+    ensure_grain_256();
+    let total = (width as usize) * (height as usize) * 4;
+    let buf = unsafe { slice::from_raw_parts_mut(ptr, total) };
+    let d = depth01.clamp(0.0, 1.0);
+    let w = width as usize;
+    let h = height as usize;
+
+    unsafe {
+        for y in 0..h {
+            let gy = ((origin_y + y as i32) & 255) as usize;
+            let row_off = y * w;
+            let g_row = gy * 256;
+            for x in 0..w {
+                let idx = (row_off + x) * 4;
+                let a = buf[idx + 3];
+                if a == 0 {
+                    continue;
+                }
+                let gx = ((origin_x + x as i32) & 255) as usize;
+                let g = GRAIN_256[g_row + gx] as f32 / 255.0;
+                // Modulate alpha by paper tooth: valleys reduce alpha, peaks preserve
+                let factor = 1.0 - d * (1.0 - g);
+                buf[idx + 3] = ((a as f32) * factor).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn wet_mix_sample_rgba(
+    ptr: *const u8,
+    width: i32,
+    height: i32,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    out_ptr: *mut f32,
+) -> i32 {
+    if width <= 0 || height <= 0 {
+        return 0;
+    }
+    let total = (width as usize) * (height as usize) * 4;
+    let buf = unsafe { slice::from_raw_parts(ptr, total) };
+    let r = radius.clamp(1, 24);
+    let x0 = (cx - r).max(0);
+    let x1 = (cx + r).min(width - 1);
+    let y0 = (cy - r).max(0);
+    let y1 = (cy + r).min(height - 1);
+
+    let mut sr = 0.0f32;
+    let mut sg = 0.0f32;
+    let mut sb = 0.0f32;
+    let mut sa = 0.0f32;
+    let mut count = 0.0f32;
+
+    for y in y0..=y1 {
+        let row = (y as usize) * (width as usize);
+        for x in x0..=x1 {
+            let idx = (row + x as usize) * 4;
+            let a = buf[idx + 3] as f32;
+            if a > 4.0 {
+                sr += (buf[idx] as f32) * a;
+                sg += (buf[idx + 1] as f32) * a;
+                sb += (buf[idx + 2] as f32) * a;
+                sa += a;
+                count += 1.0;
+            }
+        }
+    }
+
+    if sa <= 1.0 || count == 0.0 {
+        return 0;
+    }
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, 4) };
+    out[0] = sr / sa;
+    out[1] = sg / sa;
+    out[2] = sb / sa;
+    out[3] = (sa / count) / 255.0;
+    1
+}

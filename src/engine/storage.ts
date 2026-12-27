@@ -84,6 +84,8 @@ export interface SerializedLayer {
   name: string;
   visible: boolean;
   alphaLock?: boolean;
+  clippingMask?: boolean;
+  isReference?: boolean;
   opacity: number;
   blendMode: BlendMode;
   vectors?: VectorStrokeItem[];

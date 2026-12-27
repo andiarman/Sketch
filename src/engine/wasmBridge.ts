@@ -18,6 +18,23 @@ interface SketchWasmExports {
     tolerance: number
   ): number;
   detect_quick_shape_wasm(ptsPtr: number, count: number, outPtr: number): number;
+  apply_world_grain_rgba(
+    ptr: number,
+    width: number,
+    height: number,
+    originX: number,
+    originY: number,
+    depth01: number
+  ): void;
+  wet_mix_sample_rgba(
+    ptr: number,
+    width: number,
+    height: number,
+    cx: number,
+    cy: number,
+    radius: number,
+    outPtr: number
+  ): number;
 }
 
 let wasm: SketchWasmExports | null = null;

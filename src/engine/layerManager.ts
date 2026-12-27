@@ -51,6 +51,8 @@ export class LayerManager {
   private redoStack: HistoryEntry[] = [];
   private layerBuf: HTMLCanvasElement;
   private layerBufCtx: CanvasRenderingContext2D;
+  private clipBaseBuf: HTMLCanvasElement;
+  private clipBaseCtx: CanvasRenderingContext2D;
 
   constructor(viewW: number, viewH: number) {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -63,6 +65,14 @@ export class LayerManager {
     const bCtx = this.layerBuf.getContext('2d');
     if (!bCtx) throw new Error('Canvas 2D tidak didukung');
     this.layerBufCtx = bCtx;
+
+    this.clipBaseBuf = document.createElement('canvas');
+    this.clipBaseBuf.width = this.layerBuf.width;
+    this.clipBaseBuf.height = this.layerBuf.height;
+    const cCtx = this.clipBaseBuf.getContext('2d');
+    if (!cCtx) throw new Error('Canvas 2D tidak didukung');
+    this.clipBaseCtx = cCtx;
+
     this.addLayer('Layer 1');
   }
 
@@ -71,6 +81,8 @@ export class LayerManager {
     this.viewH = viewH;
     this.layerBuf.width = Math.round(viewW * this.dpr);
     this.layerBuf.height = Math.round(viewH * this.dpr);
+    this.clipBaseBuf.width = this.layerBuf.width;
+    this.clipBaseBuf.height = this.layerBuf.height;
   }
 
   createTileCanvas(): HTMLCanvasElement {
@@ -96,6 +108,8 @@ export class LayerManager {
       name: name ?? `Layer ${this.layers.length + 1}`,
       visible: true,
       alphaLock: false,
+      clippingMask: false,
+      isReference: false,
       opacity: 1,
       blendMode: 'source-over',
       vectors: [],
@@ -133,6 +147,21 @@ export class LayerManager {
     };
     this.layers.splice(this.activeIndex + 1, 0, item);
     this.activeIndex++;
+  }
+
+  toggleClippingMask(index: number): boolean {
+    if (index <= 0 || index >= this.layers.length) return false;
+    this.layers[index].clippingMask = !this.layers[index].clippingMask;
+    return Boolean(this.layers[index].clippingMask);
+  }
+
+  toggleReferenceLayer(index: number): boolean {
+    if (index < 0 || index >= this.layers.length) return false;
+    const next = !this.layers[index].isReference;
+    for (let i = 0; i < this.layers.length; i++) {
+      this.layers[i].isReference = i === index ? next : false;
+    }
+    return next;
   }
 
   mergeDownActiveLayer(): boolean {
@@ -384,11 +413,14 @@ export class LayerManager {
     const wCtx = work.getContext('2d', { willReadFrequently: true });
     if (!wCtx) return false;
 
+    const refLayer = this.layers.find((l) => l.isReference && l.visible);
+    const sourceLayer = refLayer ?? layer;
+
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         const tx = centerTx + dx;
         const ty = centerTy + dy;
-        const existing = layer.tiles.get(tileKey(tx, ty));
+        const existing = sourceLayer.tiles.get(tileKey(tx, ty));
         if (existing) {
           wCtx.drawImage(existing, (dx + 1) * this.tilePx, (dy + 1) * this.tilePx);
         }
@@ -398,12 +430,12 @@ export class LayerManager {
     // Rasterize vector strokes dalam area 3x3 sementara sebagai batas flood-fill
     wCtx.save();
     wCtx.setTransform(this.dpr, 0, 0, this.dpr, -ox * this.dpr, -oy * this.dpr);
-    this.renderVectorsToContext(wCtx, layer.vectors, {
+    this.renderVectorsToContext(wCtx, sourceLayer.vectors, {
       minX: ox,
       minY: oy,
       maxX: ox + TILE_SIZE * span,
       maxY: oy + TILE_SIZE * span
-    }, layer.alphaLock);
+    }, sourceLayer.alphaLock);
     wCtx.restore();
 
     const px = Math.floor((worldX - ox) * this.dpr);
@@ -411,6 +443,7 @@ export class LayerManager {
     if (px < 0 || py < 0 || px >= workPx || py >= workPx) return false;
 
     const imgData = wCtx.getImageData(0, 0, workPx, workPx);
+    const beforeRefAlpha = refLayer && refLayer !== layer ? new Uint8ClampedArray(imgData.data) : null;
     const wasm = getWasmCore();
     if (wasm) {
       let c = hexColor.replace('#', '');
@@ -423,11 +456,48 @@ export class LayerManager {
       new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length).set(imgData.data);
       wasm.flood_fill_rgba(ptr, workPx, workPx, px, py, fr, fg, fb, 255, tolerance);
       imgData.data.set(new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length));
-      wCtx.putImageData(imgData, 0, 0);
     } else {
       const ff = new FloodFill(imgData);
       ff.fill(hexColor, px, py, tolerance);
-      wCtx.putImageData(ff.imageData, 0, 0);
+      imgData.data.set(ff.imageData.data);
+    }
+
+    // Jika mengisi menggunakan Reference Layer terpisah, tulis hanya piksel isi baru ke layer aktif
+    if (beforeRefAlpha) {
+      const outData = wCtx.createImageData(workPx, workPx);
+      for (let i = 0; i < imgData.data.length; i += 4) {
+        const changed =
+          imgData.data[i] !== beforeRefAlpha[i] ||
+          imgData.data[i + 1] !== beforeRefAlpha[i + 1] ||
+          imgData.data[i + 2] !== beforeRefAlpha[i + 2] ||
+          imgData.data[i + 3] !== beforeRefAlpha[i + 3];
+        if (changed) {
+          outData.data[i] = imgData.data[i];
+          outData.data[i + 1] = imgData.data[i + 1];
+          outData.data[i + 2] = imgData.data[i + 2];
+          outData.data[i + 3] = imgData.data[i + 3];
+        }
+      }
+      wCtx.clearRect(0, 0, workPx, workPx);
+      wCtx.putImageData(outData, 0, 0);
+      // Gabungkan di atas piksel existing pada active layer
+      const existingCanvas = document.createElement('canvas');
+      existingCanvas.width = workPx;
+      existingCanvas.height = workPx;
+      const eCtx = existingCanvas.getContext('2d');
+      if (eCtx) {
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const existing = layer.tiles.get(tileKey(centerTx + dx, centerTy + dy));
+            if (existing) eCtx.drawImage(existing, (dx + 1) * this.tilePx, (dy + 1) * this.tilePx);
+          }
+        }
+        eCtx.drawImage(work, 0, 0);
+        wCtx.clearRect(0, 0, workPx, workPx);
+        wCtx.drawImage(existingCanvas, 0, 0);
+      }
+    } else {
+      wCtx.putImageData(imgData, 0, 0);
     }
 
     const patches: TilePatch[] = [];
@@ -607,10 +677,14 @@ export class LayerManager {
     const ty0 = Math.floor(worldTop / TILE_SIZE);
     const ty1 = Math.floor(worldBottom / TILE_SIZE);
 
+    let hasClipBase = false;
     for (let idx = 0; idx < this.layers.length; idx++) {
       const layer = this.layers[idx];
       const isOnion = this.onionSkin && idx === this.activeIndex - 1;
-      if (!isOnion && (!layer.visible || layer.opacity <= 0)) continue;
+      if (!isOnion && (!layer.visible || layer.opacity <= 0)) {
+        if (!layer.clippingMask) hasClipBase = false;
+        continue;
+      }
 
       const bCtx = this.layerBufCtx;
       bCtx.save();
@@ -638,6 +712,21 @@ export class LayerManager {
 
       this.renderVectorsToContext(bCtx, layer.vectors, viewBounds, layer.alphaLock);
       bCtx.restore();
+
+      if (layer.clippingMask && hasClipBase) {
+        bCtx.save();
+        bCtx.setTransform(1, 0, 0, 1, 0, 0);
+        bCtx.globalCompositeOperation = 'destination-in';
+        bCtx.drawImage(this.clipBaseBuf, 0, 0);
+        bCtx.restore();
+      } else if (!layer.clippingMask) {
+        this.clipBaseCtx.save();
+        this.clipBaseCtx.setTransform(1, 0, 0, 1, 0, 0);
+        this.clipBaseCtx.clearRect(0, 0, this.clipBaseBuf.width, this.clipBaseBuf.height);
+        this.clipBaseCtx.drawImage(this.layerBuf, 0, 0);
+        this.clipBaseCtx.restore();
+        hasClipBase = true;
+      }
 
       targetCtx.globalAlpha = isOnion ? Math.min(0.25, layer.opacity) : layer.opacity;
       targetCtx.globalCompositeOperation = layer.blendMode;
@@ -741,14 +830,23 @@ export class LayerManager {
   async exportPsdBlob(): Promise<Blob> {
     const { writePsd } = await import('ag-psd');
     const bounds = this.getContentBounds();
+    const toPsdBlend = (m: BlendMode) => {
+      if (m === 'source-over') return 'normal';
+      if (m === 'color-dodge') return 'color dodge';
+      if (m === 'color-burn') return 'color burn';
+      if (m === 'hard-light') return 'hard light';
+      if (m === 'soft-light') return 'soft light';
+      return m;
+    };
     const buffer = writePsd({
       width: Math.round(bounds.width * this.dpr),
       height: Math.round(bounds.height * this.dpr),
       children: this.layers.map((l) => ({
         name: l.name,
         hidden: !l.visible,
+        clipping: Boolean(l.clippingMask),
         opacity: l.opacity,
-        blendMode: l.blendMode === 'source-over' ? 'normal' : l.blendMode,
+        blendMode: toPsdBlend(l.blendMode),
         canvas: this.renderLayerToFlatCanvas(l, bounds)
       }))
     });

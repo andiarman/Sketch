@@ -33,6 +33,11 @@ export interface BrushPreset {
   bristles?: number;
   grainDepth?: number;
   wetEdges?: boolean;
+  wetMix?: number;
+  hueJitter?: number;
+  brightnessJitter?: number;
+  dualEngine?: BrushEngineKind;
+  pressureCurve?: [number, number, number];
   chiselAngle?: number;
   previewSize?: number;
   previewPressureMin?: number;
@@ -75,7 +80,23 @@ export interface ThumbSettings {
   autoHideUi: boolean;
 }
 
-export type BlendMode = 'source-over' | 'multiply' | 'screen' | 'overlay';
+export type BlendMode =
+  | 'source-over'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'darken'
+  | 'lighten'
+  | 'color-dodge'
+  | 'color-burn'
+  | 'hard-light'
+  | 'soft-light'
+  | 'difference'
+  | 'exclusion'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity';
 
 export interface VectorBBox {
   minX: number;
@@ -102,6 +123,8 @@ export interface LayerItem {
   name: string;
   visible: boolean;
   alphaLock: boolean;
+  clippingMask?: boolean;
+  isReference?: boolean;
   opacity: number;
   blendMode: BlendMode;
   vectors: VectorStrokeItem[];
