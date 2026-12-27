@@ -86,6 +86,7 @@ import type {
   ThumbOffsetMode,
   ThumbSettings
 } from '../engine/types';
+import { TactileBrushFeedback } from '../engine/tactileFeedback';
 import { ZenAmbientSynth } from '../engine/zenAudio';
 
 const QUICK_SWATCHES = [
@@ -149,6 +150,7 @@ export class SketchApp {
   private paletteColors = [...QUICK_SWATCHES];
   private activeFlowerUrl: string = ZEN_FLOWERS[0].url;
   private zenSynth = new ZenAmbientSynth();
+  private tactile = new TactileBrushFeedback();
   private zenMusicEnabled = false;
   private dynamicBrushScaling = true; // true = Relative to Screen (ikut zoom), false = Relative to Canvas
   private actionsTab: ActionsTab = 'canvas';
@@ -424,7 +426,9 @@ export class SketchApp {
     }
 
     const dCtx = this.displayCanvas.getContext('2d');
-    const pCtx = this.previewCanvas.getContext('2d');
+    const pCtx =
+      this.previewCanvas.getContext('2d', { desynchronized: true }) ??
+      this.previewCanvas.getContext('2d');
     const gCtx = this.guidesCanvas.getContext('2d');
     if (!dCtx || !pCtx || !gCtx) throw new Error('Canvas 2D tidak didukung');
     this.displayCtx = dCtx;
@@ -969,11 +973,7 @@ export class SketchApp {
 
     document.body.classList.add('is-drawing');
     this.setZenMusicVolume(0.85);
-    try {
-      if (e.pointerType === 'touch' && typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate(4);
-      }
-    } catch {}
+    this.tactile.onContact(e.pointerType);
     this.updateCrosshair(e.clientX, e.clientY, e.pointerType === 'touch');
     this.renderLivePreview([]);
   }
@@ -1001,6 +1001,21 @@ export class SketchApp {
     }
 
     const predictedRaw: RawInputPoint[] = [];
+    if (this.rawStroke.length >= 2) {
+      const lastReal = this.rawStroke[this.rawStroke.length - 1];
+      const prevReal = this.rawStroke[this.rawStroke.length - 2];
+      const stepDist = Math.hypot(lastReal.x - prevReal.x, lastReal.y - prevReal.y);
+      const dt = Math.max(1.5, lastReal.timeStamp - prevReal.timeStamp);
+      const vel = stepDist / dt;
+      const preset = this.getActivePreset();
+      this.tactile.onMove(
+        preset.engine ?? 'ink',
+        vel,
+        lastReal.pointerType === 'pen' ? lastReal.pressure : Math.max(0.18, Math.min(0.95, 0.85 - vel * 0.24)),
+        stepDist * this.transform.scale,
+        lastReal.pointerType ?? 'touch'
+      );
+    }
     if (typeof e.getPredictedEvents === 'function' && this.rawStroke.length >= 2) {
       const lastReal = this.rawStroke[this.rawStroke.length - 1];
       const prevReal = this.rawStroke[this.rawStroke.length - 2];
@@ -1069,9 +1084,45 @@ export class SketchApp {
     this.updateCrosshair(0, 0, false);
     this.clearPreviewCanvas();
 
-    if (this.rawStroke.length === 0) return;
+    if (this.rawStroke.length === 0) {
+      this.tactile.onRelease(0, 'touch');
+      return;
+    }
 
     const preset = this.getActivePreset();
+    // 2026 Ballistic Capillary Release Tail: fast flick lift-off tapers naturally instead of blunt cut
+    let exitVel = 0;
+    const lastPt = this.rawStroke[this.rawStroke.length - 1];
+    if (this.rawStroke.length >= 2) {
+      const prevPt = this.rawStroke[this.rawStroke.length - 2];
+      const dx = lastPt.x - prevPt.x;
+      const dy = lastPt.y - prevPt.y;
+      const segDist = Math.hypot(dx, dy);
+      const dt = Math.max(1.5, lastPt.timeStamp - prevPt.timeStamp);
+      exitVel = segDist / dt;
+      if (exitVel > 0.55 && segDist > 0.5 && preset.taperEnd > 0 && !this.quickShapeSnapped) {
+        const tailLen = Math.min(9, Math.max(2.5, exitVel * 3.5));
+        const ux = dx / segDist;
+        const uy = dy / segDist;
+        this.rawStroke.push(
+          {
+            ...lastPt,
+            x: lastPt.x + ux * tailLen * 0.55,
+            y: lastPt.y + uy * tailLen * 0.55,
+            timeStamp: lastPt.timeStamp + 4,
+            pressure: Math.max(0.06, lastPt.pressure * 0.45)
+          },
+          {
+            ...lastPt,
+            x: lastPt.x + ux * tailLen,
+            y: lastPt.y + uy * tailLen,
+            timeStamp: lastPt.timeStamp + 8,
+            pressure: 0.03
+          }
+        );
+      }
+    }
+    this.tactile.onRelease(exitVel, lastPt.pointerType ?? 'touch');
     const symStrokes = this.expandSymmetryPoints(this.rawStroke, this.symmetryMode);
     const pad = Math.max(8, preset.size * 2.5);
     const drawColor = this.toolMode === 'smudge' ? this.sampleCanvasColorAt(this.rawStroke[0]) : this.activeColor;
@@ -1152,6 +1203,7 @@ export class SketchApp {
       this.rafPreviewId = null;
     }
     this.rawStroke = [];
+    this.tactile.onRelease(0, 'touch');
     document.body.classList.remove('is-drawing');
     this.updateCrosshair(0, 0, false);
     this.clearPreviewCanvas();
@@ -1193,6 +1245,23 @@ export class SketchApp {
           false
         );
       }
+    }
+    // 2026 Tactile Contact Nib Ring under active stylus/finger tip
+    if (this.rawStroke.length > 0) {
+      const tip = this.rawStroke[this.rawStroke.length - 1];
+      const liveP = tip.pointerType === 'pen' ? Math.max(0.15, tip.pressure) : 0.65;
+      const nibR = Math.max(2, preset.size * 0.5 * (0.45 + liveP * 0.55));
+      this.previewCtx.save();
+      this.previewCtx.beginPath();
+      this.previewCtx.arc(tip.x, tip.y, nibR, 0, Math.PI * 2);
+      this.previewCtx.lineWidth = Math.max(1 / this.transform.scale, 1.1 / this.transform.scale);
+      this.previewCtx.strokeStyle = preset.isEraser ? 'rgba(239,68,68,0.75)' : 'rgba(255,255,255,0.65)';
+      this.previewCtx.stroke();
+      this.previewCtx.beginPath();
+      this.previewCtx.arc(tip.x, tip.y, nibR + 0.8 / this.transform.scale, 0, Math.PI * 2);
+      this.previewCtx.strokeStyle = 'rgba(15,23,42,0.45)';
+      this.previewCtx.stroke();
+      this.previewCtx.restore();
     }
     this.previewCtx.restore();
   }
@@ -2179,6 +2248,7 @@ export class SketchApp {
           </div>
           <div class="setting-row"><span>Stabilizer (One-Euro)</span><input type="range" id="rng-stab" min="0" max="1" step="0.05" value="${this.thumbSettings.stabilization}" /></div>
           <div class="setting-row"><span>Zen Ambient Synth</span><input type="checkbox" id="chk-zen-music" ${this.zenMusicEnabled ? 'checked' : ''} /></div>
+          <div class="setting-row"><span>Suara & Getar Tekstur Kuas</span><input type="checkbox" id="chk-tactile-feedback" ${this.tactile.isEnabled() ? 'checked' : ''} /></div>
         </div>
       `;
     } else {
@@ -2375,6 +2445,11 @@ export class SketchApp {
       (this.getEl('chk-zen-music') as HTMLInputElement).addEventListener('change', (e) => {
         this.zenMusicEnabled = (e.target as HTMLInputElement).checked;
         this.zenSynth.toggle(this.zenMusicEnabled);
+      });
+      (this.getEl('chk-tactile-feedback') as HTMLInputElement).addEventListener('change', (e) => {
+        const on = (e.target as HTMLInputElement).checked;
+        this.tactile.setEnabled(on);
+        this.showToast(on ? 'Suara & Getar Kuas Aktif' : 'Suara & Getar Kuas Nonaktif');
       });
     }
   }

@@ -24,7 +24,7 @@ export function computeStrokePoints(
 
   const out: StrokePoint[] = [];
   const baseRadius = preset.size * 0.5;
-  let prevPressure = 0.55;
+  let prevPressure = 0.36;
 
   // Hitung panjang total lintasan untuk taperStart & taperEnd
   const cumDist: number[] = [0];

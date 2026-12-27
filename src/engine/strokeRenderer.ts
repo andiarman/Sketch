@@ -516,6 +516,7 @@ function normalizeRawPoints(
   const useArea = pressureMode === 'area' && hasAreaData;
 
   const out: NormalizedSample[] = [];
+  let prevTouchPressure = 0.34;
   for (let i = 0; i < rawPoints.length; i++) {
     const p = rawPoints[i];
     let pressure = p.pressure;
@@ -531,17 +532,26 @@ function normalizeRawPoints(
       pressure = Math.max(0.04, Math.min(1, p.pressure * (1 + tiltFactor * 0.3)));
     } else if (useArea) {
       const area = p.width * p.height;
-      pressure = Math.max(0.08, Math.min(1, (area - 80) / 1400));
+      const areaP = Math.max(0.08, Math.min(1, (area - 80) / 1400));
+      pressure = prevTouchPressure + (areaP - prevTouchPressure) * 0.38;
+      prevTouchPressure = pressure;
     } else if (!hasStylusPressure) {
+      let targetP = 0.34;
       if (i > 0) {
         const prev = rawPoints[i - 1];
         const dist = Math.hypot(p.x - prev.x, p.y - prev.y);
         const dt = Math.max(4, p.timeStamp - prev.timeStamp);
         const vel = dist / dt;
-        pressure = Math.max(0.18, Math.min(0.96, 0.86 - vel * 0.24));
-      } else {
-        pressure = 0.52;
+        const velP = Math.max(0.16, Math.min(0.96, 0.86 - vel * 0.24));
+        if (pressureMode === 'auto' && hasAreaData) {
+          const areaP = Math.max(0.1, Math.min(1, (p.width * p.height - 80) / 1400));
+          targetP = velP * 0.65 + areaP * 0.35;
+        } else {
+          targetP = velP;
+        }
       }
+      pressure = prevTouchPressure + (targetP - prevTouchPressure) * 0.36;
+      prevTouchPressure = pressure;
     }
 
     pressure = evalPressureCurve(pressure, curve);
@@ -702,10 +712,12 @@ function renderStampStroke(
   ) => {
     let taperMul = 1;
     if (preset.taperStart > 0 && distAlong < preset.taperStart * 2.2) {
-      taperMul *= Math.max(0.15, distAlong / (preset.taperStart * 2.2));
+      const t = Math.max(0.1, distAlong / (preset.taperStart * 2.2));
+      taperMul *= 1 - (1 - t) * (1 - t);
     }
-    if (preset.taperEnd > 0 && totalLen - distAlong < preset.taperEnd * 2.2) {
-      taperMul *= Math.max(0.15, (totalLen - distAlong) / (preset.taperEnd * 2.2));
+    if (preset.taperEnd > 0 && totalLen > 6 && totalLen - distAlong < preset.taperEnd * 2.2) {
+      const t = Math.max(0.06, (totalLen - distAlong) / (preset.taperEnd * 2.2));
+      taperMul *= 1 - (1 - t) * (1 - t);
     }
 
     const thinning = Math.max(0, Math.min(0.95, preset.thinning));
