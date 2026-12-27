@@ -17,6 +17,16 @@ import { LayerManager, parseTileKey } from '../engine/layerManager';
 import { PointFilter2D } from '../engine/oneEuroFilter';
 import { computeStrokePoints } from '../engine/pressure';
 import { detectQuickShape } from '../engine/quickShape';
+import {
+  createDefaultRulerState,
+  hitTestRuler,
+  renderActiveRuler,
+  RULER_LIST,
+  snapPointToRuler,
+  type RulerHitPart,
+  type RulerKind,
+  type RulerState
+} from '../engine/rulers';
 import { pcSvg } from './icons';
 import {
   DEFAULT_PROJECT_ID,
@@ -132,6 +142,11 @@ export class SketchApp {
   private selectionRect: { x: number; y: number; w: number; h: number } | null = null;
   private guideMode: GuideMode = 'none';
   private symmetryMode: SymmetryMode = 'none';
+  private rulerState: RulerState = createDefaultRulerState();
+  private rulerDragMode: RulerHitPart = null;
+  private rulerDragStartWorld = { x: 0, y: 0 };
+  private rulerInitState = { x: 0, y: 0, angle: 0, length: 0, radius: 0 };
+  private rulerHudEl!: HTMLElement;
   private recordedStrokes: RecordedStroke[] = [];
   private quickShapeTimer: number | null = null;
   private quickShapeSnapped = false;
@@ -312,6 +327,9 @@ export class SketchApp {
 
       <!-- Animation Mode Timeline & Player Bar -->
       <div class="anim-bar ui-chrome" id="anim-bar"></div>
+
+      <!-- Precision Ruler & Fengshui HUD Bar -->
+      <div class="ruler-hud ui-chrome" id="ruler-hud"></div>
     `;
 
     this.viewportEl = this.getEl('viewport');
@@ -662,6 +680,24 @@ export class SketchApp {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if (this.activePointers.size === 1) {
+        if (this.rulerState.kind !== 'none') {
+          const wPos = this.clientToCanvas(e.clientX, e.clientY);
+          const hit = hitTestRuler(wPos.x, wPos.y, this.rulerState, this.transform.scale);
+          if (hit) {
+            this.rulerDragMode = hit;
+            this.rulerDragStartWorld = wPos;
+            this.rulerInitState = {
+              x: this.rulerState.x,
+              y: this.rulerState.y,
+              angle: this.rulerState.angle,
+              length: this.rulerState.length,
+              radius: this.rulerState.radius
+            };
+            this.clearTimers();
+            return;
+          }
+        }
+
         this.maxFingersInGesture = 1;
         this.gestureStartTime = performance.now();
         this.multiTouchMoved = false;
@@ -691,6 +727,41 @@ export class SketchApp {
     this.viewportEl.addEventListener('pointermove', (e) => {
       if (!this.activePointers.has(e.pointerId)) return;
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (this.activePointers.size === 1 && this.rulerDragMode) {
+        const wPos = this.clientToCanvas(e.clientX, e.clientY);
+        if (this.rulerDragMode === 'body') {
+          this.rulerState.x = this.rulerInitState.x + (wPos.x - this.rulerDragStartWorld.x);
+          this.rulerState.y = this.rulerInitState.y + (wPos.y - this.rulerDragStartWorld.y);
+        } else if (this.rulerDragMode === 'rotate') {
+          const a0 = Math.atan2(
+            this.rulerDragStartWorld.y - this.rulerState.y,
+            this.rulerDragStartWorld.x - this.rulerState.x
+          );
+          const a1 = Math.atan2(wPos.y - this.rulerState.y, wPos.x - this.rulerState.x);
+          this.rulerState.angle = this.rulerInitState.angle + (a1 - a0);
+        } else if (this.rulerDragMode === 'resize') {
+          if (this.rulerState.kind === 'circle' || this.rulerState.kind === 'luopan') {
+            this.rulerState.radius = Math.max(
+              60 / this.transform.scale,
+              Math.hypot(wPos.x - this.rulerState.x, wPos.y - this.rulerState.y)
+            );
+          } else {
+            const d0 = Math.hypot(
+              this.rulerDragStartWorld.x - this.rulerState.x,
+              this.rulerDragStartWorld.y - this.rulerState.y
+            );
+            const d1 = Math.hypot(wPos.x - this.rulerState.x, wPos.y - this.rulerState.y);
+            this.rulerState.length = Math.max(
+              120 / this.transform.scale,
+              this.rulerInitState.length * (d1 / Math.max(20, d0))
+            );
+          }
+        }
+        this.drawGuidesOverlay();
+        this.updateRulerHud();
+        return;
+      }
 
       if (this.activePointers.size === 1 && this.isDrawing) {
         if (this.toolMode === 'select' && this.selectionRect) {
@@ -740,6 +811,11 @@ export class SketchApp {
       if (!this.activePointers.has(e.pointerId)) return;
       this.activePointers.delete(e.pointerId);
       this.clearTimers();
+
+      if (this.rulerDragMode) {
+        this.rulerDragMode = null;
+        return;
+      }
 
       if (this.isDrawing && this.activePointers.size === 0) {
         if (this.toolMode === 'select' && this.selectionRect) {
@@ -824,7 +900,9 @@ export class SketchApp {
     }
 
     const pos = this.clientToCanvas(e.clientX, e.clientY, e.pointerType);
-    const filtered = this.filter2D.filter(pos.x, pos.y, e.timeStamp);
+    const snap = snapPointToRuler(pos.x, pos.y, this.rulerState, this.transform.scale);
+    const filtered = snap.snapped ? { x: snap.x, y: snap.y } : this.filter2D.filter(pos.x, pos.y, e.timeStamp);
+    if (snap.readout) this.setRulerReadout(snap.readout);
     this.rawStroke.push({
       x: filtered.x,
       y: filtered.y,
@@ -849,7 +927,9 @@ export class SketchApp {
 
     for (const sub of events) {
       const pos = this.clientToCanvas(sub.clientX, sub.clientY, sub.pointerType);
-      const filtered = this.filter2D.filter(pos.x, pos.y, sub.timeStamp);
+      const snap = snapPointToRuler(pos.x, pos.y, this.rulerState, this.transform.scale);
+      const filtered = snap.snapped ? { x: snap.x, y: snap.y } : this.filter2D.filter(pos.x, pos.y, sub.timeStamp);
+      if (snap.readout) this.setRulerReadout(snap.readout);
       this.rawStroke.push({
         x: filtered.x,
         y: filtered.y,
@@ -1879,6 +1959,14 @@ export class SketchApp {
               <option value="quad" ${this.symmetryMode === 'quad' ? 'selected' : ''}>Quadrant</option>
             </select>
           </div>
+          <div class="setting-row">
+            <span>Mistar &amp; Kompas</span>
+            <select id="sel-ruler" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:6px">
+              <option value="none" ${this.rulerState.kind === 'none' ? 'selected' : ''}>Off</option>
+              ${RULER_LIST.map((r) => `<option value="${r.kind}" ${this.rulerState.kind === r.kind ? 'selected' : ''}>${r.label}</option>`).join('')}
+            </select>
+          </div>
+          <div class="setting-row"><span>Snap Magnetik Mistar</span><input type="checkbox" id="chk-ruler-snap" ${this.rulerState.snapEnabled ? 'checked' : ''} /></div>
           <div class="setting-row"><span>Animation Onion Skin</span><input type="checkbox" id="chk-onion" ${this.layers.onionSkin ? 'checked' : ''} /></div>
           <div class="setting-row"><span>Reference Picture Window</span><input type="file" id="act-ref-photo" accept="image/*" style="max-width:170px;font-size:11px" /></div>
           <div class="setting-row">
@@ -2028,6 +2116,13 @@ export class SketchApp {
       (this.getEl('sel-symmetry') as HTMLSelectElement).addEventListener('change', (e) => {
         this.symmetryMode = (e.target as HTMLSelectElement).value as SymmetryMode;
         this.drawGuidesOverlay();
+      });
+      (this.getEl('sel-ruler') as HTMLSelectElement).addEventListener('change', (e) => {
+        this.setRulerKind((e.target as HTMLSelectElement).value as RulerKind);
+      });
+      (this.getEl('chk-ruler-snap') as HTMLInputElement).addEventListener('change', (e) => {
+        this.rulerState.snapEnabled = (e.target as HTMLInputElement).checked;
+        this.updateRulerHud();
       });
       (this.getEl('chk-onion') as HTMLInputElement).addEventListener('change', (e) => {
         this.layers.onionSkin = (e.target as HTMLInputElement).checked;
@@ -3081,6 +3176,11 @@ export class SketchApp {
         this.drawGuidesOverlay();
         this.showToast(`Symmetry: ${this.symmetryMode}`);
       }},
+      { label: `${pcSvg('ruler', 14)} Mistar`, fn: () => {
+        const order: RulerKind[] = ['none', 'straight', 'luban', 'circle', 'luopan', 'triangle', 'golden'];
+        const next = order[(order.indexOf(this.rulerState.kind) + 1) % order.length];
+        this.setRulerKind(next);
+      }},
       { label: `${pcSvg('clear', 14)} Clear`, fn: () => {
         this.triggerClearWash();
         this.layers.clearActiveLayer();
@@ -3217,6 +3317,90 @@ export class SketchApp {
       );
     }
     ctx.restore();
+
+    if (this.rulerState.kind !== 'none') {
+      ctx.save();
+      ctx.setTransform(this.layers.dpr, 0, 0, this.layers.dpr, 0, 0);
+      renderActiveRuler(ctx, this.rulerState, this.transform);
+      ctx.restore();
+    }
+  }
+
+  private setRulerKind(kind: RulerKind): void {
+    const prev = this.rulerState.kind;
+    this.rulerState.kind = kind;
+    if (kind !== 'none' && prev === 'none') {
+      // Place ruler in the center of the current viewport
+      const cx = (-this.transform.tx + this.logicalW * 0.5) / this.transform.scale;
+      const cy = (-this.transform.ty + this.logicalH * 0.5) / this.transform.scale;
+      this.rulerState.x = cx;
+      this.rulerState.y = cy;
+      this.rulerState.angle = 0;
+      this.rulerState.length = Math.max(240, Math.min(this.logicalW, 560) / this.transform.scale);
+      this.rulerState.radius = Math.max(120, Math.min(this.logicalW, this.logicalH) * 0.28 / this.transform.scale);
+    }
+    this.drawGuidesOverlay();
+    this.updateRulerHud();
+    if (kind === 'none') {
+      this.showToast('Mistar dimatikan');
+    } else {
+      const meta = RULER_LIST.find((r) => r.kind === kind);
+      this.showToast(`${meta?.label || kind} aktif — seret untuk geser/putar`);
+    }
+  }
+
+  private setRulerReadout(text: string): void {
+    const el = document.getElementById('ruler-readout');
+    if (el) el.textContent = text;
+  }
+
+  private updateRulerHud(): void {
+    if (!this.rulerHudEl) {
+      const el = document.getElementById('ruler-hud');
+      if (!el) return;
+      this.rulerHudEl = el;
+    }
+    if (this.rulerState.kind === 'none') {
+      this.rulerHudEl.classList.remove('open');
+      this.rulerHudEl.innerHTML = '';
+      return;
+    }
+    const deg = Math.round((((this.rulerState.angle * 180) / Math.PI) % 360 + 360) % 360);
+    this.rulerHudEl.classList.add('open');
+    this.rulerHudEl.innerHTML = `
+      <div class="ruler-hud-row">
+        <span class="ruler-hud-badge">${pcSvg('ruler', 13)}</span>
+        <select id="hud-ruler-sel" class="ruler-hud-select" title="Pilih Mistar">
+          ${RULER_LIST.map((r) => `<option value="${r.kind}" ${this.rulerState.kind === r.kind ? 'selected' : ''}>${r.shortLabel}</option>`).join('')}
+        </select>
+        <button class="ruler-hud-btn ${this.rulerState.snapEnabled ? 'active' : ''}" id="hud-ruler-snap" title="Snap Magnetik">${pcSvg('magnet', 13)} Snap</button>
+        <button class="ruler-hud-btn" id="hud-ruler-rot0" title="Reset Sudut 0°">${deg}°</button>
+        <button class="ruler-hud-btn" id="hud-ruler-rot45" title="Putar +45°">+45°</button>
+        <button class="ruler-hud-btn" id="hud-ruler-close" title="Tutup Mistar">${pcSvg('close', 13)}</button>
+      </div>
+      <div class="ruler-hud-readout" id="ruler-readout">Seret badan mistar untuk geser • Handle ↻ putar • ↔ ukuran</div>
+    `;
+    this.getEl('hud-ruler-sel').addEventListener('change', (e) => {
+      this.setRulerKind((e.target as HTMLSelectElement).value as RulerKind);
+    });
+    this.getEl('hud-ruler-snap').addEventListener('click', () => {
+      this.rulerState.snapEnabled = !this.rulerState.snapEnabled;
+      this.updateRulerHud();
+      this.showToast(`Snap Mistar: ${this.rulerState.snapEnabled ? 'ON' : 'OFF'}`);
+    });
+    this.getEl('hud-ruler-rot0').addEventListener('click', () => {
+      this.rulerState.angle = 0;
+      this.drawGuidesOverlay();
+      this.updateRulerHud();
+    });
+    this.getEl('hud-ruler-rot45').addEventListener('click', () => {
+      this.rulerState.angle += Math.PI / 4;
+      this.drawGuidesOverlay();
+      this.updateRulerHud();
+    });
+    this.getEl('hud-ruler-close').addEventListener('click', () => {
+      this.setRulerKind('none');
+    });
   }
 
   private async playTimelapse(): Promise<void> {
