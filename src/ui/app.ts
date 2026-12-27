@@ -99,6 +99,7 @@ export class SketchApp {
   private activeFlowerUrl: string = ZEN_FLOWERS[0].url;
   private zenSynth = new ZenAmbientSynth();
   private zenMusicEnabled = false;
+  private dynamicBrushScaling = true; // true = Relative to Screen (ikut zoom), false = Relative to Canvas
   private actionsTab: ActionsTab = 'canvas';
   private activeBrushSetName = 'Pencils';
   private brushSearchQuery = '';
@@ -558,12 +559,14 @@ export class SketchApp {
   private getActivePreset() {
     const base = getBrushPreset(this.activeBrushId);
     const isSmudge = this.toolMode === 'smudge';
+    const zoomDiv = this.dynamicBrushScaling ? Math.max(0.01, this.transform.scale) : 1;
     return {
       ...base,
-      size: this.customSize,
+      size: Math.max(0.25, this.customSize / zoomDiv),
       thinning: this.customThinning,
       streamline: this.customStreamline,
-      taperEnd: this.customTaper,
+      taperStart: base.taperStart / zoomDiv,
+      taperEnd: this.customTaper / zoomDiv,
       maxOpacity: isSmudge ? Math.min(0.28, this.brushOpacity * 0.35) : this.brushOpacity * base.maxOpacity,
       isEraser: this.toolMode === 'eraser'
     };
@@ -867,7 +870,7 @@ export class SketchApp {
 
     const preset = this.getActivePreset();
     const symStrokes = this.expandSymmetryPoints(this.rawStroke, this.symmetryMode);
-    const pad = Math.max(32, preset.size * 2);
+    const pad = Math.max(8, preset.size * 2.5);
     const drawColor = this.toolMode === 'smudge' ? this.sampleCanvasColorAt(this.rawStroke[0]) : this.activeColor;
 
     const vectorItems = symStrokes.map((pts) => {
@@ -896,7 +899,7 @@ export class SketchApp {
 
     this.recordedStrokes.push({
       brushId: this.activeBrushId,
-      size: this.customSize,
+      size: preset.size,
       color: drawColor,
       flowerUrl: preset.isFlower ? this.activeFlowerUrl : undefined,
       points: [...this.rawStroke],
@@ -1467,6 +1470,13 @@ export class SketchApp {
           <div class="setting-row"><span>Right-handed interface</span><input type="checkbox" id="chk-right" ${document.body.classList.contains('right-handed') ? 'checked' : ''} /></div>
           <div class="setting-row"><span>Auto-hide interface</span><input type="checkbox" id="chk-autohide" ${this.thumbSettings.autoHideUi ? 'checked' : ''} /></div>
           <div class="setting-row">
+            <span>Brush scaling (Zoom)</span>
+            <select id="sel-brush-scale" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:6px">
+              <option value="screen" ${this.dynamicBrushScaling ? 'selected' : ''}>Screen (Ikut Zoom)</option>
+              <option value="canvas" ${!this.dynamicBrushScaling ? 'selected' : ''}>Canvas (Tetap)</option>
+            </select>
+          </div>
+          <div class="setting-row">
             <span>Thumb Offset</span>
             <select id="sel-offset" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:6px">
               <option value="off" ${this.thumbSettings.offsetMode === 'off' ? 'selected' : ''}>Off</option>
@@ -1646,6 +1656,10 @@ export class SketchApp {
       (this.getEl('chk-autohide') as HTMLInputElement).addEventListener('change', (e) => {
         this.thumbSettings.autoHideUi = (e.target as HTMLInputElement).checked;
         document.body.classList.toggle('auto-hide-ui', this.thumbSettings.autoHideUi);
+      });
+      (this.getEl('sel-brush-scale') as HTMLSelectElement).addEventListener('change', (e) => {
+        this.dynamicBrushScaling = (e.target as HTMLSelectElement).value === 'screen';
+        this.showToast(this.dynamicBrushScaling ? 'Brush ikut zoom (Screen)' : 'Brush tetap (Canvas)');
       });
       (this.getEl('sel-offset') as HTMLSelectElement).addEventListener('change', (e) => {
         this.thumbSettings.offsetMode = (e.target as HTMLSelectElement).value as ThumbOffsetMode;
