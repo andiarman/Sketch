@@ -536,12 +536,17 @@ export class SketchApp {
   }
 
   private updateSideSlidersUI(): void {
+    const sizeSlider = this.getEl('slider-size');
+    const opSlider = this.getEl('slider-opacity');
     const sizeThumb = this.getEl('thumb-size');
     const opThumb = this.getEl('thumb-opacity');
+    const sizeH = sizeSlider.clientHeight || 118;
+    const opH = opSlider.clientHeight || 118;
+    const thumbH = sizeThumb.clientHeight || 26;
     const sizeNorm = Math.max(0, Math.min(1, (this.customSize - 2) / 58));
     const opNorm = Math.max(0, Math.min(1, this.brushOpacity));
-    sizeThumb.style.top = `${Math.round((1 - sizeNorm) * (118 - 26 - 4) + 2)}px`;
-    opThumb.style.top = `${Math.round((1 - opNorm) * (118 - 26 - 4) + 2)}px`;
+    sizeThumb.style.top = `${Math.round((1 - sizeNorm) * (sizeH - thumbH - 4) + 2)}px`;
+    opThumb.style.top = `${Math.round((1 - opNorm) * (opH - thumbH - 4) + 2)}px`;
   }
 
   private setToolMode(mode: ToolMode): void {
