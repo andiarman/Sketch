@@ -1588,6 +1588,64 @@ export class SketchApp {
       bindDrag(hueCanvas, (x) => pickHue(x));
     } else if (this.colorTab === 'harmony') {
       const hCanvas = this.getEl('harmony-wheel-canvas') as HTMLCanvasElement;
+      const updateHarmonyCards = () => {
+        const list = getColorHarmonies(this.activeColor, this.harmonyMode);
+        const grid = this.sheetPanelEl.querySelector('.clr-harmony-grid');
+        if (!grid) return;
+        grid.innerHTML = list
+          .map(
+            (hex) => `
+            <button class="clr-harmony-card" data-hex="${hex}">
+              <span class="clr-harmony-swatch" style="background:${hex}"></span>
+              <span class="clr-harmony-hex">${hex.toUpperCase()}</span>
+            </button>`
+          )
+          .join('');
+        grid.querySelectorAll<HTMLButtonElement>('[data-hex]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.applyColor(btn.dataset.hex!);
+            this.renderColorsSheet();
+          });
+        });
+      };
+
+      const pickHarmonyAt = (clientX: number, clientY: number) => {
+        const r = hCanvas.getBoundingClientRect();
+        const cx = r.left + r.width * 0.5;
+        const cy = r.top + r.height * 0.5;
+        const dx = clientX - cx;
+        const dy = clientY - cy;
+        let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+        if (deg < 0) deg += 360;
+        const distNorm = Math.min(1, Math.hypot(dx, dy) / (r.width * 0.45));
+        const cur = hexToOklch(this.activeColor);
+        const nextL = Math.max(0.25, Math.min(0.88, cur.l || 0.68));
+        const nextC = Math.max(0.06, Math.min(0.32, 0.08 + distNorm * 0.22));
+        const hex = oklchToHex(nextL, nextC, deg);
+        this.applyColor(hex, false);
+        this.updateLiveColorHeader();
+        renderHarmonyWheelCanvas(hCanvas, this.activeColor, this.harmonyMode);
+        updateHarmonyCards();
+      };
+
+      let hDown = false;
+      hCanvas.addEventListener('pointerdown', (e) => {
+        hDown = true;
+        hCanvas.setPointerCapture(e.pointerId);
+        pickHarmonyAt(e.clientX, e.clientY);
+      });
+      hCanvas.addEventListener('pointermove', (e) => {
+        if (hDown) pickHarmonyAt(e.clientX, e.clientY);
+      });
+      const hUp = () => {
+        if (hDown) {
+          hDown = false;
+          this.applyColor(this.activeColor, true);
+        }
+      };
+      hCanvas.addEventListener('pointerup', hUp);
+      hCanvas.addEventListener('pointercancel', hUp);
+
       renderHarmonyWheelCanvas(hCanvas, this.activeColor, this.harmonyMode);
       this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-hmode]').forEach((btn) => {
         btn.addEventListener('click', () => {
