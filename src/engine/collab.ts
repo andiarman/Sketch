@@ -76,6 +76,9 @@ export interface CollabCallbacks {
   onRemoteLayerAdd?: (fromId: string, name: string, ownerId: string, ownerName?: string) => void;
   onRemoteLayerClear?: (fromId: string, layerIndex: number) => void;
   onRemote3DSync?: (fromId: string, payload: unknown) => void;
+  onRemoteCursor?: (fromId: string, name: string, x: number, y: number, color: string) => void;
+  onChatMessage?: (fromId: string, name: string, text: string, ts: number) => void;
+  onTitleUpdated?: (title: string) => void;
   onQuotaRequest?: (req: QuotaRequestItem) => void;
   onQuotaResult?: (approved: boolean, newMax: number) => void;
   onError?: (msg: string) => void;
@@ -414,6 +417,9 @@ export class CollabSession {
     else if (msg.type === 'layer-add') this.callbacks.onRemoteLayerAdd?.(fromId, msg.name, msg.ownerId, msg.ownerName);
     else if (msg.type === 'layer-clear') this.callbacks.onRemoteLayerClear?.(fromId, msg.layerIndex);
     else if (msg.type === '3d-stroke') this.callbacks.onRemote3DSync?.(fromId, msg.payload);
+    else if (msg.type === 'cursor') this.callbacks.onRemoteCursor?.(fromId, msg.name || 'Kolaborator', Number(msg.x) || 0, Number(msg.y) || 0, msg.color || '#0076fd');
+    else if (msg.type === 'chat') this.callbacks.onChatMessage?.(fromId, msg.name || 'Kolaborator', String(msg.text || ''), Number(msg.ts) || Date.now());
+    else if (msg.type === 'title-update') this.callbacks.onTitleUpdated?.(String(msg.title || 'Artboard Bersama'));
   }
 
   private relayFrom(senderPeerId: string, msg: Record<string, any>): void {

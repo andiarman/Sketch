@@ -33,9 +33,11 @@ import {
   blobToImage,
   canvasToBlob,
   deleteSketchFromDB,
+  getDeviceLabel,
   listSketchesFromDB,
   loadSketchFromDB,
   saveSketchToDB,
+  setDeviceLabel,
   type CollabMeta
 } from '../engine/storage';
 import {
@@ -158,6 +160,11 @@ export class SketchApp {
   private collabPeers: CollabPeerInfo[] = [];
   private pendingQuotaRequests: QuotaRequestItem[] = [];
   private lobbyTimer: number | null = null;
+  private remoteCursors = new Map<string, { name: string; x: number; y: number; color: string; updatedAt: number }>();
+  private lastCursorSentAt = 0;
+  private chatMessages: Array<{ name: string; text: string; ts: number; mine?: boolean }> = [];
+  private chatOpen = false;
+  private chatUnread = 0;
 
   private selectionRect: { x: number; y: number; w: number; h: number } | null = null;
   private guideMode: GuideMode = 'none';
@@ -354,8 +361,9 @@ export class SketchApp {
       <!-- 3D Sketch Workspace (Spetchpad) -->
       <div class="sketch3d-workspace" id="sketch3d-workspace"></div>
 
-      <!-- Real-Time Collab HUD Pill -->
+      <!-- Real-Time Collab HUD Pill & Simple Chat -->
       <div class="collab-hud ui-chrome" id="collab-hud"></div>
+      <div class="collab-chat-box ui-chrome" id="collab-chat-box"></div>
     `;
 
     this.viewportEl = this.getEl('viewport');
@@ -752,6 +760,20 @@ export class SketchApp {
     });
 
     this.viewportEl.addEventListener('pointermove', (e) => {
+      if (this.collabSession && (!e.pointerType || e.isPrimary)) {
+        const now = performance.now();
+        if (now - this.lastCursorSentAt > 55) {
+          this.lastCursorSentAt = now;
+          const cPos = this.clientToCanvas(e.clientX, e.clientY);
+          this.collabSession.sendEvent({
+            type: 'cursor',
+            x: cPos.x,
+            y: cPos.y,
+            color: this.activeColor,
+            name: this.collabSession.myName
+          });
+        }
+      }
       if (!this.activePointers.has(e.pointerId)) return;
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -1300,6 +1322,14 @@ export class SketchApp {
       </div>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    document.getElementById('btn-save-collab-title')?.addEventListener('click', () => {
+      const nextTitle = (document.getElementById('collab-edit-title') as HTMLInputElement)?.value.trim();
+      if (!nextTitle) return;
+      this.currentProjectTitle = nextTitle;
+      this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
+      void this.persistNow();
+      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+    });
 
     // Render preview gelombang S-curve ProCraft pada setiap kartu kuas
     const previewColor = document.body.classList.contains('theme-light') ? '#1e293b' : '#f8fafc';
@@ -1594,6 +1624,14 @@ export class SketchApp {
     `;
 
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    document.getElementById('btn-save-collab-title')?.addEventListener('click', () => {
+      const nextTitle = (document.getElementById('collab-edit-title') as HTMLInputElement)?.value.trim();
+      if (!nextTitle) return;
+      this.currentProjectTitle = nextTitle;
+      this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
+      void this.persistNow();
+      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+    });
     this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-ctab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.colorTab = btn.dataset.ctab as 'wheel' | 'oklch' | 'harmony' | 'world';
@@ -1900,6 +1938,14 @@ export class SketchApp {
       <div class="layer-list">${rows}</div>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    document.getElementById('btn-save-collab-title')?.addEventListener('click', () => {
+      const nextTitle = (document.getElementById('collab-edit-title') as HTMLInputElement)?.value.trim();
+      if (!nextTitle) return;
+      this.currentProjectTitle = nextTitle;
+      this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
+      void this.persistNow();
+      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+    });
     (this.getEl('rng-layer-op') as HTMLInputElement).addEventListener('input', (e) => {
       if (!this.canEditActiveLayer()) return;
       this.layers.setOpacity(this.layers.activeIndex, Number((e.target as HTMLInputElement).value));
@@ -2144,6 +2190,14 @@ export class SketchApp {
     `;
 
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    document.getElementById('btn-save-collab-title')?.addEventListener('click', () => {
+      const nextTitle = (document.getElementById('collab-edit-title') as HTMLInputElement)?.value.trim();
+      if (!nextTitle) return;
+      this.currentProjectTitle = nextTitle;
+      this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
+      void this.persistNow();
+      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+    });
     this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-atab]').forEach((b) => {
       b.addEventListener('click', () => {
         this.actionsTab = b.dataset.atab as ActionsTab;
@@ -2327,6 +2381,14 @@ export class SketchApp {
       <button class="pc-action-btn" id="btn-apply-adj" style="width:100%;padding:12px">Apply Adjustment</button>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    document.getElementById('btn-save-collab-title')?.addEventListener('click', () => {
+      const nextTitle = (document.getElementById('collab-edit-title') as HTMLInputElement)?.value.trim();
+      if (!nextTitle) return;
+      this.currentProjectTitle = nextTitle;
+      this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
+      void this.persistNow();
+      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+    });
     this.getEl('btn-apply-adj').addEventListener('click', () => {
       params.hue = Number((this.getEl('adj-h') as HTMLInputElement).value);
       params.brightness = Number((this.getEl('adj-b') as HTMLInputElement).value);
@@ -2673,12 +2735,21 @@ export class SketchApp {
           </select>
         </div>
 
+        <div>
+          <label class="nc-label">Nama Artboard</label>
+          <input type="text" id="nc-title" value="Artwork ${nextIdx}" placeholder="Nama artboard..." class="nc-input" />
+        </div>
+
         <div class="nc-collab-box">
           <label class="nc-collab-toggle">
             <span style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px">${pcSvg('users', 15)} Artboard Bersama (Real-Time)</span>
             <input type="checkbox" id="nc-collab-chk" />
           </label>
           <div id="nc-collab-opts" style="display:none;flex-direction:column;gap:8px;margin-top:8px">
+            <div>
+              <label class="nc-label">Nama Anda (Pembuat)</label>
+              <input type="text" id="nc-collab-owner" value="${getDeviceLabel()}" placeholder="Masukkan nama Anda..." class="nc-input" />
+            </div>
             <div>
               <label class="nc-label">Kunci Password (opsional, kosongkan jika bebas)</label>
               <input type="password" id="nc-collab-pw" placeholder="Masukkan password ruang..." class="nc-input" />
@@ -2711,6 +2782,8 @@ export class SketchApp {
     const fpsEl = document.getElementById('nc-fps') as HTMLSelectElement;
     const collabChk = document.getElementById('nc-collab-chk') as HTMLInputElement;
     const collabOpts = document.getElementById('nc-collab-opts')!;
+    const titleEl = document.getElementById('nc-title') as HTMLInputElement;
+    const collabOwnerEl = document.getElementById('nc-collab-owner') as HTMLInputElement;
     const collabPwEl = document.getElementById('nc-collab-pw') as HTMLInputElement;
     const collabLMaxEl = document.getElementById('nc-collab-lmax') as HTMLInputElement;
     const collabPMaxEl = document.getElementById('nc-collab-pmax') as HTMLInputElement;
@@ -2746,6 +2819,14 @@ export class SketchApp {
       this.stopAnimationPlayback();
       this.stopCollabSession();
       const isCollab = collabChk.checked;
+      if (isCollab) {
+        const ownerName = collabOwnerEl.value.trim();
+        if (!ownerName) {
+          this.showToast('Masukkan nama Anda terlebih dahulu');
+          return;
+        }
+        setDeviceLabel(ownerName);
+      }
       const roomCode = isCollab ? generateRoomCode() : '';
       const rawPw = collabPwEl.value.trim();
       const passwordHash = isCollab && rawPw ? await hashRoomPassword(rawPw) : '';
@@ -2765,12 +2846,14 @@ export class SketchApp {
         : null;
 
       this.currentProjectId = `artwork-${Date.now()}`;
+      const customTitle = titleEl?.value.trim();
       this.currentProjectTitle =
-        selectedMode === 'sketch3d'
+        customTitle ||
+        (selectedMode === 'sketch3d'
           ? `Sketch 3D ${nextIdx}`
           : selectedMode === 'animation'
             ? `Animasi ${nextIdx}`
-            : `Artwork ${nextIdx}`;
+            : `Artwork ${nextIdx}`);
       this.layers = new LayerManager(this.logicalW, this.logicalH);
       this.layers.canvasMode = selectedMode;
       this.recordedStrokes = [];
@@ -2924,6 +3007,14 @@ export class SketchApp {
       </div>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    document.getElementById('btn-save-collab-title')?.addEventListener('click', () => {
+      const nextTitle = (document.getElementById('collab-edit-title') as HTMLInputElement)?.value.trim();
+      if (!nextTitle) return;
+      this.currentProjectTitle = nextTitle;
+      this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
+      void this.persistNow();
+      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+    });
     (this.getEl('af-hold') as HTMLInputElement).addEventListener('input', (e) => {
       const val = Number((e.target as HTMLInputElement).value);
       this.layers.setFrameHold(idx, val);
@@ -3018,6 +3109,14 @@ export class SketchApp {
       </button>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    document.getElementById('btn-save-collab-title')?.addEventListener('click', () => {
+      const nextTitle = (document.getElementById('collab-edit-title') as HTMLInputElement)?.value.trim();
+      if (!nextTitle) return;
+      this.currentProjectTitle = nextTitle;
+      this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
+      void this.persistNow();
+      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+    });
     this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-pm]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.animPlayMode = btn.dataset.pm as AnimPlayMode;
@@ -3532,6 +3631,38 @@ export class SketchApp {
       renderActiveRuler(ctx, this.rulerState, this.transform);
       ctx.restore();
     }
+
+    if (this.remoteCursors.size > 0) {
+      const now = Date.now();
+      ctx.save();
+      ctx.setTransform(this.layers.dpr, 0, 0, this.layers.dpr, 0, 0);
+      for (const [id, cur] of this.remoteCursors.entries()) {
+        if (now - cur.updatedAt > 5000) {
+          this.remoteCursors.delete(id);
+          continue;
+        }
+        const sx = cur.x * this.transform.scale + this.transform.tx;
+        const sy = cur.y * this.transform.scale + this.transform.ty;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+        ctx.fillStyle = cur.color || '#0076fd';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+
+        ctx.font = '600 11px Inter, system-ui, sans-serif';
+        const tw = ctx.measureText(cur.name).width;
+        ctx.fillStyle = cur.color || '#0076fd';
+        ctx.beginPath();
+        ctx.roundRect(sx + 8, sy + 6, tw + 12, 20, 999);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(cur.name, sx + 14, sy + 16);
+      }
+      ctx.restore();
+    }
   }
 
   private setRulerKind(kind: RulerKind): void {
@@ -3860,6 +3991,23 @@ export class SketchApp {
         const frame = document.querySelector<HTMLIFrameElement>('.sketch3d-frame');
         frame?.contentWindow?.postMessage({ type: 'spetch3d-remote-stroke', payload }, '*');
       },
+      onRemoteCursor: (fromId: string, name: string, x: number, y: number, color: string) => {
+        this.remoteCursors.set(fromId, { name, x, y, color, updatedAt: Date.now() });
+        this.drawGuidesOverlay();
+      },
+      onChatMessage: (_fromId: string, name: string, text: string, ts: number) => {
+        if (!text.trim()) return;
+        this.chatMessages.push({ name, text, ts, mine: false });
+        if (this.chatMessages.length > 60) this.chatMessages.shift();
+        if (!this.chatOpen) this.chatUnread += 1;
+        this.updateCollabHud();
+        this.renderCollabChatBox();
+      },
+      onTitleUpdated: (title: string) => {
+        this.currentProjectTitle = title;
+        this.scheduleAutoSave();
+        this.showToast(`Nama artboard diubah: ${title}`);
+      },
       onQuotaRequest: (req: QuotaRequestItem) => {
         this.pendingQuotaRequests.push(req);
         this.updateCollabHud();
@@ -4002,7 +4150,12 @@ export class SketchApp {
     }
     this.collabPeers = [];
     this.pendingQuotaRequests = [];
+    this.remoteCursors.clear();
+    this.chatMessages = [];
+    this.chatOpen = false;
+    this.chatUnread = 0;
     this.updateCollabHud();
+    this.renderCollabChatBox();
   }
 
   private applyRemoteStroke(pkt: CollabStrokePacket): void {
@@ -4060,6 +4213,10 @@ export class SketchApp {
     const reqCount = this.pendingQuotaRequests.length;
     el.classList.add('open');
     el.innerHTML = `
+      <button class="collab-hud-btn" id="collab-hud-chat" title="Chat Kolaborasi">
+        ${pcSvg('chat', 13)}
+        ${this.chatUnread > 0 ? `<span class="collab-req-dot">${this.chatUnread}</span>` : ''}
+      </button>
       <button class="collab-hud-btn" id="collab-hud-manage" title="Kelola Artboard Bersama">
         ${pcSvg('users', 13)}
         <span>${this.collabMeta.roomCode}</span>
@@ -4068,13 +4225,80 @@ export class SketchApp {
         ${reqCount > 0 ? `<span class="collab-req-dot">${reqCount}</span>` : ''}
       </button>
     `;
+    document.getElementById('collab-hud-chat')?.addEventListener('click', () => {
+      this.chatOpen = !this.chatOpen;
+      if (this.chatOpen) this.chatUnread = 0;
+      this.updateCollabHud();
+      this.renderCollabChatBox();
+    });
     document.getElementById('collab-hud-manage')?.addEventListener('click', () => {
       this.openCollabManageModal();
     });
   }
 
+  private renderCollabChatBox(): void {
+    const box = document.getElementById('collab-chat-box');
+    if (!box) return;
+    if (!this.collabMeta?.isShared || !this.collabSession || !this.chatOpen) {
+      box.classList.remove('open');
+      box.innerHTML = '';
+      return;
+    }
+    box.classList.add('open');
+    const msgsHtml =
+      this.chatMessages.length > 0
+        ? this.chatMessages
+            .map(
+              (m) => `
+          <div class="collab-chat-msg ${m.mine ? 'mine' : ''}">
+            <span class="collab-chat-author">${m.mine ? 'Anda' : m.name}:</span>
+            <span>${m.text.replace(/</g, '&lt;')}</span>
+          </div>`
+            )
+            .join('')
+        : '<div style="font-size:11px;color:var(--pc-secondary-text);padding:6px 0">Belum ada pesan. Sapa teman kolaborasimu!</div>';
+
+    box.innerHTML = `
+      <div class="collab-chat-hdr">
+        <span>Chat • ${this.currentProjectTitle}</span>
+        <button id="collab-chat-close" style="background:none;border:none;color:var(--pc-title);cursor:pointer;font-weight:700">✕</button>
+      </div>
+      <div class="collab-chat-list" id="collab-chat-list">${msgsHtml}</div>
+      <div class="collab-chat-form">
+        <input type="text" id="collab-chat-input" placeholder="Tulis pesan..." class="nc-input" style="padding:6px 10px;font-size:12px" />
+        <button class="pc-action-btn" id="collab-chat-send" style="padding:6px 12px;font-size:12px">Kirim</button>
+      </div>
+    `;
+    const listEl = document.getElementById('collab-chat-list');
+    if (listEl) listEl.scrollTop = listEl.scrollHeight;
+    document.getElementById('collab-chat-close')?.addEventListener('click', () => {
+      this.chatOpen = false;
+      this.renderCollabChatBox();
+    });
+    const send = () => {
+      const inp = document.getElementById('collab-chat-input') as HTMLInputElement;
+      const text = inp?.value.trim();
+      if (!text || !this.collabSession) return;
+      const ts = Date.now();
+      this.chatMessages.push({ name: this.collabSession.myName, text, ts, mine: true });
+      if (this.chatMessages.length > 60) this.chatMessages.shift();
+      this.collabSession.sendEvent({ type: 'chat', name: this.collabSession.myName, text, ts });
+      this.renderCollabChatBox();
+    };
+    document.getElementById('collab-chat-send')?.addEventListener('click', send);
+    document.getElementById('collab-chat-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') send();
+    });
+  }
+
   private joinCollabRoomDirect(code: string): void {
-    this.showToast(`Masuk ke artboard terbuka ${code}...`);
+    const name = window.prompt('Masukkan nama Anda untuk masuk ke Artboard Bersama:', getDeviceLabel());
+    if (!name || !name.trim()) {
+      this.showToast('Nama wajib diisi untuk bergabung');
+      return;
+    }
+    setDeviceLabel(name.trim());
+    this.showToast(`Masuk ke artboard terbuka ${code} sebagai ${name.trim()}...`);
     this.connectToCollabRoom(code, async () => {
       const pw = window.prompt('Ruang ini dikunci password. Masukkan password:');
       return pw;
@@ -4195,6 +4419,10 @@ export class SketchApp {
           <button class="pc-round-btn" id="jc-close">${pcSvg('close', 15)}</button>
         </div>
         <div>
+          <label class="nc-label">Nama Anda (Wajib diisi)</label>
+          <input type="text" id="jc-name" value="${getDeviceLabel()}" placeholder="Masukkan nama Anda..." class="nc-input" />
+        </div>
+        <div>
           <label class="nc-label">Kode Ruang (6 karakter)</label>
           <input type="text" id="jc-code" maxlength="6" value="${prefillCode}" placeholder="MISAL: A7K9P2" class="nc-input" style="text-transform:uppercase;letter-spacing:2px;font-weight:700" />
         </div>
@@ -4224,6 +4452,13 @@ export class SketchApp {
         res(pwInput?.value || '');
         return;
       }
+
+      const nameVal = (document.getElementById('jc-name') as HTMLInputElement)?.value.trim();
+      if (!nameVal) {
+        this.showToast('Masukkan nama Anda terlebih dahulu');
+        return;
+      }
+      setDeviceLabel(nameVal);
 
       const code = normalizeTransferCode((document.getElementById('jc-code') as HTMLInputElement).value);
       if (code.length < 6) {
@@ -4299,6 +4534,7 @@ export class SketchApp {
         <button class="pc-round-btn" id="close-sheet">${pcSvg('check', 15)}</button>
       </div>
       <div class="pc-card-group">
+        ${isHost ? `<div class="setting-row" style="gap:8px"><input type="text" id="collab-edit-title" value="${this.currentProjectTitle}" class="nc-input" style="flex:1;padding:6px 10px;font-size:13px" /><button class="pc-action-btn" id="btn-save-collab-title">${pcSvg('edit', 13)} Ubah Nama</button></div>` : `<div class="setting-row"><span>Nama Artboard</span><b>${this.currentProjectTitle}</b></div>`}
         <div class="setting-row">
           <span>Kode Ruang (${this.collabMeta.hasPassword ? 'Terkunci Password' : 'Terbuka'})</span>
           <button class="pc-action-btn" id="btn-copy-room">${pcSvg('copy', 13)} Salin ${this.collabMeta.roomCode}</button>
@@ -4314,6 +4550,14 @@ export class SketchApp {
     `;
     this.sheetBackdropEl.classList.add('open');
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    document.getElementById('btn-save-collab-title')?.addEventListener('click', () => {
+      const nextTitle = (document.getElementById('collab-edit-title') as HTMLInputElement)?.value.trim();
+      if (!nextTitle) return;
+      this.currentProjectTitle = nextTitle;
+      this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
+      void this.persistNow();
+      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+    });
     document.getElementById('btn-copy-room')?.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(this.collabMeta!.roomCode);

@@ -1844,8 +1844,66 @@ body.right-handed .pc-drag-card {
   right: 12px;
   z-index: 110;
   display: none;
+  align-items: center;
+  gap: 6px;
 }
-.collab-hud.open { display: block; }
+.collab-hud.open { display: flex; }
+.collab-chat-box {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 90px);
+  right: 12px;
+  width: min(290px, calc(100vw - 24px));
+  max-height: 300px;
+  z-index: 112;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 16px;
+  background: var(--pc-capsule);
+  border: 1px solid var(--pc-capsule-edge);
+  backdrop-filter: blur(22px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+}
+.collab-chat-box.open { display: flex; }
+.collab-chat-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--pc-title);
+}
+.collab-chat-list {
+  flex: 1;
+  min-height: 90px;
+  max-height: 175px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.collab-chat-msg {
+  font-size: 12px;
+  color: var(--pc-title);
+  background: var(--pc-row);
+  padding: 5px 8px;
+  border-radius: 10px;
+  word-break: break-word;
+}
+.collab-chat-msg.mine {
+  background: rgba(0, 118, 253, 0.22);
+}
+.collab-chat-author {
+  font-weight: 700;
+  color: var(--pc-accent);
+  margin-right: 4px;
+}
+.collab-chat-form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
 .collab-hud-btn {
   display: inline-flex;
   align-items: center;
