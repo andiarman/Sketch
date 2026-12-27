@@ -203,7 +203,7 @@ function inferShapeForBrush(
   return engine;
 }
 
-export const PROCRAFT_SETS: ProcraftBrushSet[] = (procraftSetsData as ProcraftBrushSet[]).map(
+export const PROCRAFT_SETS: ProcraftBrushSet[] = (procraftSetsData as unknown as ProcraftBrushSet[]).map(
   (set) => ({
     name: set.name,
     brushes: set.brushes.map((b) => {

@@ -155,7 +155,7 @@ export class SketchApp {
   private zenMusicEnabled = false;
   private dynamicBrushScaling = true; // true = Relative to Screen (ikut zoom), false = Relative to Canvas
   private actionsTab: ActionsTab = 'canvas';
-  private activeBrushSetName = 'Pencils';
+  private activeBrushSetName = 'Pencils & Sketch';
   private brushSearchQuery = '';
   private clusterExpanded = true;
   private galleryFilter: 'all' | 'mine' | 'shared' = 'all';
