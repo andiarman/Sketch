@@ -821,7 +821,7 @@ export function subscribeOpenCollabRooms(onRooms: (rooms: OpenRoomListing[]) => 
     });
   };
   pollOnce();
-  const pollTimer = window.setInterval(pollOnce, 5000);
+  const pollTimer = window.setInterval(pollOnce, 15000);
 
   try {
     es = new EventSource(`${NTFY_LOBBY_URL}/sse?since=10m`);

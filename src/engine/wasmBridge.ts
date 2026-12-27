@@ -84,7 +84,7 @@ export function initWasmCore(): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
     try {
-      const resp = await fetch('./sketch_core.wasm');
+      const resp = await fetch('./sketch_core.wasm?v=65', { cache: 'no-cache' });
       if (!resp.ok) return;
       const bytes = await resp.arrayBuffer();
       const { instance } = await WebAssembly.instantiate(bytes, {});

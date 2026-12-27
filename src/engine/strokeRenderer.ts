@@ -513,7 +513,7 @@ function normalizeRawPoints(
   if (n === 0) return [];
 
   const wasm = getWasmCore();
-  if (wasm) {
+  if (wasm && typeof wasm.normalize_stroke_samples_wasm === 'function') {
     const inPtr = wasm.alloc_float_buf(n * 12);
     const outPtr = inPtr + n * 9 * 4;
     const inView = new Float32Array(wasm.memory.buffer, inPtr, n * 9);

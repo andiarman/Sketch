@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sketch-v64';
+const CACHE_NAME = 'sketch-v65';
 const CORE_ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -21,8 +21,12 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   if (!event.request.url.startsWith(self.location.origin)) return;
 
-  // Network-first untuk halaman HTML agar update GitHub Pages langsung terlihat
-  if (event.request.mode === 'navigate' || event.request.destination === 'document') {
+  // Network-first untuk halaman HTML & WASM agar update GitHub Pages selalu sinkron
+  if (
+    event.request.mode === 'navigate' ||
+    event.request.destination === 'document' ||
+    event.request.url.includes('sketch_core.wasm')
+  ) {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
