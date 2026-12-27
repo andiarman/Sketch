@@ -1,4 +1,5 @@
 import type { BrushPreset, RawInputPoint, StrokePoint, ThumbSettings } from './types';
+import { getWasmCore } from './wasmBridge';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -21,6 +22,56 @@ export function computeStrokePoints(
   pressureMode: ThumbSettings['pressureMode']
 ): StrokePoint[] {
   if (rawPoints.length === 0) return [];
+
+  const wasm = getWasmCore();
+  if (wasm) {
+    const n = rawPoints.length;
+    const inPtr = wasm.alloc_float_buf(n * 12);
+    const outPtr = inPtr + n * 9 * 4;
+    const inView = new Float32Array(wasm.memory.buffer, inPtr, n * 9);
+    for (let i = 0; i < n; i++) {
+      const p = rawPoints[i];
+      const b = i * 9;
+      inView[b] = p.x;
+      inView[b + 1] = p.y;
+      inView[b + 2] = p.timeStamp;
+      inView[b + 3] = p.pressure;
+      inView[b + 4] = p.width;
+      inView[b + 5] = p.height;
+      inView[b + 6] = p.pointerType === 'pen' ? 1 : 0;
+      inView[b + 7] = p.tiltX ?? 0;
+      inView[b + 8] = p.tiltY ?? 0;
+    }
+    const modeInt = pressureMode === 'area' ? 2 : pressureMode === 'velocity' ? 1 : 0;
+    wasm.compute_stroke_points_wasm(
+      inPtr,
+      n,
+      modeInt,
+      preset.size,
+      preset.thinning,
+      preset.velocityScale,
+      preset.taperStart,
+      preset.taperEnd,
+      preset.minOpacity,
+      preset.maxOpacity,
+      outPtr
+    );
+    const outView = new Float32Array(wasm.memory.buffer, outPtr, n * 3);
+    const out: StrokePoint[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = rawPoints[i];
+      const ob = i * 3;
+      out[i] = {
+        x: p.x,
+        y: p.y,
+        timeStamp: p.timeStamp,
+        pressure: outView[ob],
+        radius: outView[ob + 1],
+        opacity: outView[ob + 2]
+      };
+    }
+    return out;
+  }
 
   const out: StrokePoint[] = [];
   const baseRadius = preset.size * 0.5;

@@ -99,20 +99,27 @@ pub extern "C" fn one_euro_filter(x: f32, y: f32, ts_ms: f64, out_ptr: *mut f32)
             out[1] = fy;
             return;
         }
-        let dt_sec = (((ts_ms - LAST_TS) / 1000.0) as f32).max(1.0 / 480.0);
+        let dt_sec = (((ts_ms - LAST_TS) / 1000.0) as f32).clamp(1.0 / 240.0, 0.05);
         LAST_TS = ts_ms;
 
         let prev_x = if FX_VAL.has_val { FX_VAL.y } else { x };
         let prev_y = if FY_VAL.has_val { FY_VAL.y } else { y };
-        let dx = (x - prev_x) / dt_sec;
-        let dy = (y - prev_y) / dt_sec;
+        let mut dx = ((x - prev_x) / dt_sec).clamp(-4500.0, 4500.0);
+        let mut dy = ((y - prev_y) / dt_sec).clamp(-4500.0, 4500.0);
+
+        if FX_DRV.has_val && dx * FX_DRV.s < 0.0 {
+            dx *= 0.3;
+        }
+        if FY_DRV.has_val && dy * FY_DRV.s < 0.0 {
+            dy *= 0.3;
+        }
 
         let a_d = alpha_fn(1.0, dt_sec);
         let edx = FX_DRV.filter(dx, a_d);
         let edy = FY_DRV.filter(dy, a_d);
 
-        let cx = MIN_CUTOFF + BETA * edx.abs();
-        let cy = MIN_CUTOFF + BETA * edy.abs();
+        let cx = (MIN_CUTOFF + BETA * edx.abs()).min(28.0);
+        let cy = (MIN_CUTOFF + BETA * edy.abs()).min(28.0);
 
         let fx = FX_VAL.filter(x, alpha_fn(cx, dt_sec));
         let fy = FY_VAL.filter(y, alpha_fn(cy, dt_sec));
@@ -557,4 +564,210 @@ pub extern "C" fn wet_mix_sample_rgba(
     out[2] = sb / sa;
     out[3] = (sa / count) / 255.0;
     1
+}
+
+// ============================================================================
+// 5. High-Speed Stroke Normalization & Pressure Pipeline (Zero-GC Rust WASM)
+//    Input stride = 9 floats: [x, y, ts, pressure, width, height, isPen(0|1), tiltX, tiltY]
+// ============================================================================
+#[inline]
+fn eval_curve_wasm(p: f32, has_curve: i32, c0: f32, c1: f32, c2: f32) -> f32 {
+    if has_curve == 0 {
+        return p;
+    }
+    let t = p.clamp(0.0, 1.0);
+    let omt = 1.0 - t;
+    omt * omt * c0 + 2.0 * omt * t * c1 + t * t * c2
+}
+
+#[no_mangle]
+pub extern "C" fn normalize_stroke_samples_wasm(
+    in_ptr: *const f32,
+    count: usize,
+    pressure_mode: i32, // 0=auto, 1=velocity, 2=area
+    has_curve: i32,
+    c0: f32,
+    c1: f32,
+    c2: f32,
+    out_ptr: *mut f32, // stride 3: [pressure, tiltFactor, tiltAngle]
+) {
+    if count == 0 {
+        return;
+    }
+    let inp = unsafe { slice::from_raw_parts(in_ptr, count * 9) };
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, count * 3) };
+
+    let mut has_pen = false;
+    let mut has_stylus_p = false;
+    let mut has_area = false;
+    for i in 0..count {
+        let base = i * 9;
+        let p = inp[base + 3];
+        let w = inp[base + 4];
+        let h = inp[base + 5];
+        let is_pen = inp[base + 6] > 0.5;
+        if is_pen {
+            has_pen = true;
+            has_stylus_p = true;
+        } else if p > 0.0 && (p - 0.5).abs() > 0.01 {
+            has_stylus_p = true;
+        }
+        if !is_pen && (w > 1.5 || h > 1.5) {
+            has_area = true;
+        }
+    }
+    let use_area = pressure_mode == 2 && has_area;
+    let mut prev_touch_p = 0.34f32;
+
+    for i in 0..count {
+        let b = i * 9;
+        let x = inp[b];
+        let y = inp[b + 1];
+        let ts = inp[b + 2];
+        let raw_p = inp[b + 3];
+        let w = inp[b + 4];
+        let h = inp[b + 5];
+        let tx = inp[b + 7];
+        let ty = inp[b + 8];
+
+        let mut pressure = raw_p;
+        let mut tilt_factor = 0.0f32;
+        let mut tilt_angle = 0.0f32;
+
+        if has_pen {
+            let tilt_deg = (tx * tx + ty * ty).sqrt();
+            tilt_factor = (tilt_deg / 65.0).min(1.0);
+            tilt_angle = ty.atan2(tx);
+            pressure = (raw_p * (1.0 + tilt_factor * 0.3)).clamp(0.04, 1.0);
+        } else if use_area {
+            let area = w * h;
+            let area_p = ((area - 80.0) / 1400.0).clamp(0.08, 1.0);
+            pressure = prev_touch_p + (area_p - prev_touch_p) * 0.38;
+            prev_touch_p = pressure;
+        } else if !has_stylus_p {
+            let mut target_p = 0.34f32;
+            if i > 0 {
+                let pb = (i - 1) * 9;
+                let dx = x - inp[pb];
+                let dy = y - inp[pb + 1];
+                let dist = (dx * dx + dy * dy).sqrt();
+                let dt = (ts - inp[pb + 2]).max(4.0);
+                let vel = dist / dt;
+                let vel_p = (0.86 - vel * 0.24).clamp(0.16, 0.96);
+                if pressure_mode == 0 && has_area {
+                    let area_p = ((w * h - 80.0) / 1400.0).clamp(0.1, 1.0);
+                    target_p = vel_p * 0.65 + area_p * 0.35;
+                } else {
+                    target_p = vel_p;
+                }
+            }
+            pressure = prev_touch_p + (target_p - prev_touch_p) * 0.36;
+            prev_touch_p = pressure;
+        }
+
+        pressure = eval_curve_wasm(pressure, has_curve, c0, c1, c2);
+        let ob = i * 3;
+        out[ob] = pressure;
+        out[ob + 1] = tilt_factor;
+        out[ob + 2] = tilt_angle;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn compute_stroke_points_wasm(
+    in_ptr: *const f32,
+    count: usize,
+    pressure_mode: i32,
+    size: f32,
+    thinning: f32,
+    velocity_scale: f32,
+    taper_start: f32,
+    taper_end: f32,
+    min_opacity: f32,
+    max_opacity: f32,
+    out_ptr: *mut f32, // stride 3: [pressure, radius, opacity]
+) {
+    if count == 0 {
+        return;
+    }
+    let inp = unsafe { slice::from_raw_parts(in_ptr, count * 9) };
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, count * 3) };
+
+    let base_radius = size * 0.5;
+    let max_r = (base_radius * 1.65).max(1.5);
+    let mut prev_p = 0.36f32;
+    let mut total_dist = 0.0f32;
+
+    // Pass 1: accumulate total_dist in out[i*3] temporarily to avoid heap alloc
+    out[0] = 0.0;
+    for i in 1..count {
+        let b = i * 9;
+        let pb = (i - 1) * 9;
+        let dx = inp[b] - inp[pb];
+        let dy = inp[b + 1] - inp[pb + 1];
+        total_dist += (dx * dx + dy * dy).sqrt();
+        out[i * 3] = total_dist;
+    }
+
+    for i in 0..count {
+        let d_start = out[i * 3];
+        let d_end = total_dist - d_start;
+        let b = i * 9;
+        let x = inp[b];
+        let y = inp[b + 1];
+        let ts = inp[b + 2];
+        let p_in = inp[b + 3];
+        let w = inp[b + 4];
+        let h = inp[b + 5];
+        let is_pen = inp[b + 6] > 0.5;
+        let tx = inp[b + 7];
+        let ty = inp[b + 8];
+
+        let mut vel_p = 0.65f32;
+        if i > 0 {
+            let pb = (i - 1) * 9;
+            let dx = x - inp[pb];
+            let dy = y - inp[pb + 1];
+            let dist = (dx * dx + dy * dy).sqrt();
+            let dt = (ts - inp[pb + 2]).max(1.5);
+            let norm_v = (dist / dt / velocity_scale.max(0.01)).clamp(0.0, 1.0);
+            let ease = 1.0 - (1.0 - norm_v) * (1.0 - norm_v);
+            vel_p = 1.0 - ease;
+        }
+
+        let area = w * h;
+        let has_area = w > 1.5 || h > 1.5;
+        let mut raw_p = vel_p;
+        if pressure_mode == 2 && has_area {
+            raw_p = ((area - 80.0) / 1400.0).clamp(0.05, 1.0);
+        } else if pressure_mode == 0 && has_area {
+            let area_p = ((area - 80.0) / 1400.0).clamp(0.1, 1.0);
+            raw_p = vel_p * 0.65 + area_p * 0.35;
+        }
+        if is_pen || (p_in > 0.0 && (p_in - 0.5).abs() > 0.01) {
+            raw_p = p_in.max(0.02);
+        }
+
+        let smoothed_p = prev_p + (raw_p - prev_p) * 0.32;
+        prev_p = smoothed_p;
+
+        let tilt_boost = if is_pen { ((tx * tx + ty * ty).sqrt() / 65.0).min(1.0) } else { 0.0 };
+        let mut radius = (base_radius * (0.5 + (smoothed_p - 0.5) * thinning * 1.4) * (1.0 + tilt_boost * 0.55))
+            .clamp(0.45, max_r);
+
+        if taper_start > 0.0 && d_start < taper_start {
+            let t = (d_start / taper_start).clamp(0.08, 1.0);
+            radius *= 1.0 - (1.0 - t) * (1.0 - t);
+        }
+        if taper_end > 0.0 && total_dist > 6.0 && d_end < taper_end {
+            let t = (d_end / taper_end).clamp(0.05, 1.0);
+            radius *= 1.0 - (1.0 - t) * (1.0 - t);
+        }
+
+        let opacity = min_opacity + (max_opacity - min_opacity) * smoothed_p;
+        let ob = i * 3;
+        out[ob] = smoothed_p;
+        out[ob + 1] = radius;
+        out[ob + 2] = opacity;
+    }
 }

@@ -52,6 +52,29 @@ interface SketchWasmExports {
     radius: number,
     outPtr: number
   ): number;
+  normalize_stroke_samples_wasm(
+    inPtr: number,
+    count: number,
+    pressureMode: number,
+    hasCurve: number,
+    c0: number,
+    c1: number,
+    c2: number,
+    outPtr: number
+  ): void;
+  compute_stroke_points_wasm(
+    inPtr: number,
+    count: number,
+    pressureMode: number,
+    size: number,
+    thinning: number,
+    velocityScale: number,
+    taperStart: number,
+    taperEnd: number,
+    minOpacity: number,
+    maxOpacity: number,
+    outPtr: number
+  ): void;
 }
 
 let wasm: SketchWasmExports | null = null;

@@ -509,6 +509,54 @@ function normalizeRawPoints(
   pressureMode: ThumbSettings['pressureMode'],
   curve?: [number, number, number]
 ): NormalizedSample[] {
+  const n = rawPoints.length;
+  if (n === 0) return [];
+
+  const wasm = getWasmCore();
+  if (wasm) {
+    const inPtr = wasm.alloc_float_buf(n * 12);
+    const outPtr = inPtr + n * 9 * 4;
+    const inView = new Float32Array(wasm.memory.buffer, inPtr, n * 9);
+    for (let i = 0; i < n; i++) {
+      const p = rawPoints[i];
+      const b = i * 9;
+      inView[b] = p.x;
+      inView[b + 1] = p.y;
+      inView[b + 2] = p.timeStamp;
+      inView[b + 3] = p.pressure;
+      inView[b + 4] = p.width;
+      inView[b + 5] = p.height;
+      inView[b + 6] = p.pointerType === 'pen' ? 1 : 0;
+      inView[b + 7] = p.tiltX ?? 0;
+      inView[b + 8] = p.tiltY ?? 0;
+    }
+    const modeInt = pressureMode === 'area' ? 2 : pressureMode === 'velocity' ? 1 : 0;
+    wasm.normalize_stroke_samples_wasm(
+      inPtr,
+      n,
+      modeInt,
+      curve ? 1 : 0,
+      curve ? curve[0] : 0,
+      curve ? curve[1] : 0.5,
+      curve ? curve[2] : 1,
+      outPtr
+    );
+    const outView = new Float32Array(wasm.memory.buffer, outPtr, n * 3);
+    const out: NormalizedSample[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = rawPoints[i];
+      const ob = i * 3;
+      out[i] = {
+        x: p.x,
+        y: p.y,
+        pressure: outView[ob],
+        tiltFactor: outView[ob + 1],
+        tiltAngle: outView[ob + 2]
+      };
+    }
+    return out;
+  }
+
   const hasPenPointer = rawPoints.some((p) => p.pointerType === 'pen');
   const hasStylusPressure =
     hasPenPointer || rawPoints.some((p) => p.pressure > 0 && Math.abs(p.pressure - 0.5) > 0.01);
