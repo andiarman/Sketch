@@ -1,4 +1,4 @@
-import type { BlendMode, CanvasMode, VectorStrokeItem } from './types';
+import type { AnimFrameRole, AnimPlayMode, BlendMode, CanvasMode, VectorStrokeItem } from './types';
 
 const LEGACY_DB_NAME = 'notesketch13_db';
 const DB_VERSION = 4;
@@ -86,6 +86,8 @@ export interface SerializedLayer {
   alphaLock?: boolean;
   clippingMask?: boolean;
   isReference?: boolean;
+  frameHold?: number;
+  animRole?: AnimFrameRole;
   opacity: number;
   blendMode: BlendMode;
   vectors?: VectorStrokeItem[];
@@ -102,6 +104,7 @@ export interface SavedSketchPayload {
   canvasWidth?: number;
   canvasHeight?: number;
   fps?: number;
+  animPlayMode?: AnimPlayMode;
   thumbnailBlob?: Blob;
   layers: SerializedLayer[];
 }

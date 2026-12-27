@@ -4,6 +4,8 @@ import { computeStrokePoints } from './pressure';
 import { renderFlowerStroke, renderPerfectFreehandStroke } from './strokeRenderer';
 import { getWasmCore } from './wasmBridge';
 import type {
+  AnimFrameRole,
+  AnimPlayMode,
   BlendMode,
   CanvasMode,
   CanvasTransform,
@@ -61,6 +63,8 @@ export class LayerManager {
   canvasHeight = 0;
   isPlayingAnimation = false;
   onionSkin = false;
+  onionFrames = 2;
+  onionOpacity = 0.28;
   pressureMode: ThumbSettings['pressureMode'] = 'auto';
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
@@ -152,10 +156,55 @@ export class LayerManager {
   }
 
   deleteActiveLayer(): boolean {
-    if (this.layers.length <= 1) return false;
-    this.layers.splice(this.activeIndex, 1);
+    return this.deleteLayerAt(this.activeIndex);
+  }
+
+  deleteLayerAt(index: number): boolean {
+    if (this.layers.length <= 1 || index < 0 || index >= this.layers.length) return false;
+    const removed = this.layers.splice(index, 1)[0];
+    if (removed) this.layerCaches.delete(removed.id);
     this.activeIndex = Math.max(0, Math.min(this.activeIndex, this.layers.length - 1));
     return true;
+  }
+
+  moveLayer(fromIndex: number, toIndex: number): boolean {
+    if (
+      fromIndex < 0 ||
+      fromIndex >= this.layers.length ||
+      toIndex < 0 ||
+      toIndex >= this.layers.length ||
+      fromIndex === toIndex
+    ) {
+      return false;
+    }
+    const [item] = this.layers.splice(fromIndex, 1);
+    this.layers.splice(toIndex, 0, item);
+    if (this.activeIndex === fromIndex) this.activeIndex = toIndex;
+    return true;
+  }
+
+  setFrameHold(index: number, hold: number): void {
+    const l = this.layers[index];
+    if (l) l.frameHold = Math.max(1, Math.min(12, Math.round(hold)));
+  }
+
+  setAnimRole(index: number, role: AnimFrameRole): void {
+    const l = this.layers[index];
+    if (l) l.animRole = role;
+  }
+
+  getAnimationFrameSequence(): number[] {
+    const seq: number[] = [];
+    for (let i = 0; i < this.layers.length; i++) {
+      const l = this.layers[i];
+      if (l.animRole === 'background' || l.animRole === 'foreground') continue;
+      const hold = Math.max(1, l.frameHold ?? 1);
+      for (let h = 0; h < hold; h++) seq.push(i);
+    }
+    if (seq.length === 0) {
+      for (let i = 0; i < this.layers.length; i++) seq.push(i);
+    }
+    return seq;
   }
 
   duplicateActiveLayer(): void {
@@ -729,9 +778,122 @@ export class LayerManager {
     }
   }
 
+  private getOrRenderLayerSource(
+    layer: LayerItem,
+    transform: CanvasTransform,
+    viewBounds: VectorBBox,
+    tx0: number,
+    tx1: number,
+    ty0: number,
+    ty1: number,
+    curKey: string,
+    fastNav: boolean
+  ): HTMLCanvasElement {
+    const curVer = this.layerVersions.get(layer.id) ?? 0;
+    let cache = this.layerCaches.get(layer.id);
+    if (!cache) {
+      const c = document.createElement('canvas');
+      c.width = this.layerBuf.width;
+      c.height = this.layerBuf.height;
+      const cCtx = c.getContext('2d');
+      if (cCtx) {
+        cache = {
+          canvas: c,
+          ctx: cCtx,
+          version: -1,
+          transformKey: '',
+          scale: transform.scale,
+          tx: transform.tx,
+          ty: transform.ty
+        };
+        this.layerCaches.set(layer.id, cache);
+      }
+    }
+
+    if (cache && cache.version === curVer && cache.transformKey === curKey) {
+      return cache.canvas;
+    }
+    if (fastNav && cache && cache.version === curVer && cache.transformKey !== '') {
+      const bCtx = this.layerBufCtx;
+      bCtx.save();
+      bCtx.setTransform(1, 0, 0, 1, 0, 0);
+      bCtx.clearRect(0, 0, this.layerBuf.width, this.layerBuf.height);
+      const relScale = transform.scale / cache.scale;
+      const relTx = (transform.tx - cache.tx * relScale) * this.dpr;
+      const relTy = (transform.ty - cache.ty * relScale) * this.dpr;
+      bCtx.setTransform(relScale, 0, 0, relScale, relTx, relTy);
+      bCtx.drawImage(cache.canvas, 0, 0);
+      bCtx.restore();
+      return this.layerBuf;
+    }
+
+    const drawTarget = cache ? cache.ctx : this.layerBufCtx;
+    const drawW = cache ? cache.canvas.width : this.layerBuf.width;
+    const drawH = cache ? cache.canvas.height : this.layerBuf.height;
+    drawTarget.save();
+    drawTarget.setTransform(1, 0, 0, 1, 0, 0);
+    drawTarget.clearRect(0, 0, drawW, drawH);
+    drawTarget.imageSmoothingEnabled = true;
+    drawTarget.imageSmoothingQuality = 'high';
+    drawTarget.setTransform(
+      transform.scale * this.dpr,
+      0,
+      0,
+      transform.scale * this.dpr,
+      transform.tx * this.dpr,
+      transform.ty * this.dpr
+    );
+
+    for (let tx = tx0; tx <= tx1; tx++) {
+      for (let ty = ty0; ty <= ty1; ty++) {
+        const tile = layer.tiles.get(tileKey(tx, ty));
+        if (tile) {
+          drawTarget.drawImage(tile, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+        }
+      }
+    }
+
+    this.renderVectorsToContext(drawTarget, layer.vectors, viewBounds, layer.alphaLock);
+    drawTarget.restore();
+
+    if (cache) {
+      cache.version = curVer;
+      cache.transformKey = curKey;
+      cache.scale = transform.scale;
+      cache.tx = transform.tx;
+      cache.ty = transform.ty;
+      return cache.canvas;
+    }
+    return this.layerBuf;
+  }
+
+  private drawTintedGhost(
+    targetCtx: CanvasRenderingContext2D,
+    src: HTMLCanvasElement,
+    tintColor: string,
+    alpha: number
+  ): void {
+    const bCtx = this.layerBufCtx;
+    bCtx.save();
+    bCtx.setTransform(1, 0, 0, 1, 0, 0);
+    bCtx.clearRect(0, 0, this.layerBuf.width, this.layerBuf.height);
+    bCtx.drawImage(src, 0, 0);
+    bCtx.globalCompositeOperation = 'source-in';
+    bCtx.fillStyle = tintColor;
+    bCtx.fillRect(0, 0, this.layerBuf.width, this.layerBuf.height);
+    bCtx.restore();
+
+    targetCtx.save();
+    targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+    targetCtx.globalAlpha = alpha;
+    targetCtx.globalCompositeOperation = 'source-over';
+    targetCtx.drawImage(this.layerBuf, 0, 0);
+    targetCtx.restore();
+  }
+
   /**
-   * Merender seluruh layer (vektor + tile) dengan per-layer offscreen cache O(1)
-   * dan mode fastNav (blit cache saat pan/zoom agar 120fps tanpa lag).
+   * Merender seluruh layer (vektor + tile) dengan per-layer offscreen cache O(1),
+   * mode fastNav (blit cache saat pan/zoom agar 120fps), serta Background/Foreground & Onion Skin 2-arah untuk Animasi.
    */
   compositeViewport(
     targetCtx: CanvasRenderingContext2D,
@@ -788,95 +950,83 @@ export class LayerManager {
     const ty1 = Math.floor(worldBottom / TILE_SIZE);
     const curKey = this.getTransformKey(transform);
 
+    if (this.canvasMode === 'animation') {
+      // 1. Background layers (pinned behind every frame)
+      for (const layer of this.layers) {
+        if (layer.animRole !== 'background' || !layer.visible || layer.opacity <= 0) continue;
+        const src = this.getOrRenderLayerSource(layer, transform, viewBounds, tx0, tx1, ty0, ty1, curKey, fastNav);
+        targetCtx.globalAlpha = layer.opacity;
+        targetCtx.globalCompositeOperation = layer.blendMode;
+        targetCtx.drawImage(src, 0, 0);
+      }
+
+      // 2. Two-way color-tinted Onion Skinning (Past = Red, Future = Green)
+      if (!this.isPlayingAnimation && this.onionSkin) {
+        const frameIndices = this.layers
+          .map((l, i) => ({ l, i }))
+          .filter((x) => x.l.animRole !== 'background' && x.l.animRole !== 'foreground')
+          .map((x) => x.i);
+        const pos = frameIndices.indexOf(this.activeIndex);
+        if (pos !== -1) {
+          for (let d = 1; d <= this.onionFrames; d++) {
+            const alpha = this.onionOpacity * Math.pow(0.55, d - 1);
+            if (pos - d >= 0) {
+              const pastLayer = this.layers[frameIndices[pos - d]];
+              const src = this.getOrRenderLayerSource(pastLayer, transform, viewBounds, tx0, tx1, ty0, ty1, curKey, fastNav);
+              this.drawTintedGhost(targetCtx, src, '#ef4444', alpha);
+            }
+            if (pos + d < frameIndices.length) {
+              const futLayer = this.layers[frameIndices[pos + d]];
+              const src = this.getOrRenderLayerSource(futLayer, transform, viewBounds, tx0, tx1, ty0, ty1, curKey, fastNav);
+              this.drawTintedGhost(targetCtx, src, '#22c55e', alpha);
+            }
+          }
+        }
+      }
+
+      // 3. Active frame
+      const active = this.layers[this.activeIndex];
+      if (active && active.animRole !== 'background' && active.animRole !== 'foreground' && active.opacity > 0) {
+        const src = this.getOrRenderLayerSource(active, transform, viewBounds, tx0, tx1, ty0, ty1, curKey, fastNav);
+        targetCtx.globalAlpha = active.opacity;
+        targetCtx.globalCompositeOperation = active.blendMode;
+        targetCtx.drawImage(src, 0, 0);
+      }
+
+      // 4. Foreground layers (pinned in front of every frame)
+      for (const layer of this.layers) {
+        if (layer.animRole !== 'foreground' || !layer.visible || layer.opacity <= 0) continue;
+        const src = this.getOrRenderLayerSource(layer, transform, viewBounds, tx0, tx1, ty0, ty1, curKey, fastNav);
+        targetCtx.globalAlpha = layer.opacity;
+        targetCtx.globalCompositeOperation = layer.blendMode;
+        targetCtx.drawImage(src, 0, 0);
+      }
+
+      if (hasFixedBounds) targetCtx.restore();
+      targetCtx.restore();
+      return;
+    }
+
     let hasClipBase = false;
     for (let idx = 0; idx < this.layers.length; idx++) {
       const layer = this.layers[idx];
-      const isAnim = this.canvasMode === 'animation';
       const isOnion = !this.isPlayingAnimation && this.onionSkin && idx === this.activeIndex - 1;
-      if (isAnim) {
-        if (idx !== this.activeIndex && !isOnion) continue;
-      } else if (!isOnion && (!layer.visible || layer.opacity <= 0)) {
+      if (!isOnion && (!layer.visible || layer.opacity <= 0)) {
         if (!layer.clippingMask) hasClipBase = false;
         continue;
       }
 
-      const curVer = this.layerVersions.get(layer.id) ?? 0;
-      let cache = this.layerCaches.get(layer.id);
-      if (!cache) {
-        const c = document.createElement('canvas');
-        c.width = this.layerBuf.width;
-        c.height = this.layerBuf.height;
-        const cCtx = c.getContext('2d');
-        if (cCtx) {
-          cache = {
-            canvas: c,
-            ctx: cCtx,
-            version: -1,
-            transformKey: '',
-            scale: transform.scale,
-            tx: transform.tx,
-            ty: transform.ty
-          };
-          this.layerCaches.set(layer.id, cache);
-        }
-      }
-
-      let layerSource: HTMLCanvasElement = this.layerBuf;
-
-      if (cache && cache.version === curVer && cache.transformKey === curKey) {
-        layerSource = cache.canvas;
-      } else if (fastNav && cache && cache.version === curVer && cache.transformKey !== '') {
-        // Fast pan/zoom blit: transform cached layer bitmap in O(1) without re-rasterizing vectors
-        const bCtx = this.layerBufCtx;
-        bCtx.save();
-        bCtx.setTransform(1, 0, 0, 1, 0, 0);
-        bCtx.clearRect(0, 0, this.layerBuf.width, this.layerBuf.height);
-        const relScale = transform.scale / cache.scale;
-        const relTx = (transform.tx - cache.tx * relScale) * this.dpr;
-        const relTy = (transform.ty - cache.ty * relScale) * this.dpr;
-        bCtx.setTransform(relScale, 0, 0, relScale, relTx, relTy);
-        bCtx.drawImage(cache.canvas, 0, 0);
-        bCtx.restore();
-        layerSource = this.layerBuf;
-      } else {
-        const drawTarget = cache ? cache.ctx : this.layerBufCtx;
-        const drawW = cache ? cache.canvas.width : this.layerBuf.width;
-        const drawH = cache ? cache.canvas.height : this.layerBuf.height;
-        drawTarget.save();
-        drawTarget.setTransform(1, 0, 0, 1, 0, 0);
-        drawTarget.clearRect(0, 0, drawW, drawH);
-        drawTarget.imageSmoothingEnabled = true;
-        drawTarget.imageSmoothingQuality = 'high';
-        drawTarget.setTransform(
-          transform.scale * this.dpr,
-          0,
-          0,
-          transform.scale * this.dpr,
-          transform.tx * this.dpr,
-          transform.ty * this.dpr
-        );
-
-        for (let tx = tx0; tx <= tx1; tx++) {
-          for (let ty = ty0; ty <= ty1; ty++) {
-            const tile = layer.tiles.get(tileKey(tx, ty));
-            if (tile) {
-              drawTarget.drawImage(tile, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
-            }
-          }
-        }
-
-        this.renderVectorsToContext(drawTarget, layer.vectors, viewBounds, layer.alphaLock);
-        drawTarget.restore();
-
-        if (cache) {
-          cache.version = curVer;
-          cache.transformKey = curKey;
-          cache.scale = transform.scale;
-          cache.tx = transform.tx;
-          cache.ty = transform.ty;
-          layerSource = cache.canvas;
-        }
-      }
+      let layerSource = this.getOrRenderLayerSource(
+        layer,
+        transform,
+        viewBounds,
+        tx0,
+        tx1,
+        ty0,
+        ty1,
+        curKey,
+        fastNav
+      );
 
       if (layer.clippingMask && hasClipBase) {
         const bCtx = this.layerBufCtx;
@@ -1078,5 +1228,73 @@ export class LayerManager {
     const h = Math.round(bounds.height * this.dpr);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><image href="${dataUrl}" width="${w}" height="${h}"/></svg>`;
     return new Blob([svg], { type: 'image/svg+xml' });
+  }
+
+  async exportAnimationVideoBlob(fps: number, playMode: AnimPlayMode): Promise<Blob> {
+    if (typeof MediaRecorder === 'undefined') {
+      throw new Error('Browser tidak mendukung perekaman video.');
+    }
+    const bounds = this.getContentBounds();
+    const w = Math.max(64, Math.min(1920, Math.round(bounds.width)));
+    const h = Math.max(64, Math.min(1920, Math.round(bounds.height)));
+    const recCanvas = document.createElement('canvas');
+    recCanvas.width = w;
+    recCanvas.height = h;
+    const rCtx = recCanvas.getContext('2d');
+    if (!rCtx) throw new Error('Gagal membuat canvas video');
+
+    const baseSeq = this.getAnimationFrameSequence();
+    const seq =
+      playMode === 'ping-pong' && baseSeq.length > 2
+        ? [...baseSeq, ...baseSeq.slice(1, -1).reverse()]
+        : baseSeq;
+
+    const bgLayers = this.layers.filter((l) => l.animRole === 'background' && l.visible);
+    const fgLayers = this.layers.filter((l) => l.animRole === 'foreground' && l.visible);
+
+    const stream = recCanvas.captureStream(fps);
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+      ? 'video/webm;codecs=vp9'
+      : MediaRecorder.isTypeSupported('video/webm')
+        ? 'video/webm'
+        : '';
+    const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+
+    const donePromise = new Promise<Blob>((resolve) => {
+      recorder.onstop = () => resolve(new Blob(chunks, { type: mime || 'video/webm' }));
+    });
+
+    const drawFrameIdx = (frameIdx: number) => {
+      rCtx.setTransform(1, 0, 0, 1, 0, 0);
+      rCtx.fillStyle = this.backgroundColor;
+      rCtx.fillRect(0, 0, w, h);
+
+      const drawLayerFlat = (layer: LayerItem) => {
+        const flat = this.renderLayerToFlatCanvas(layer, bounds);
+        rCtx.save();
+        rCtx.globalAlpha = layer.opacity;
+        rCtx.globalCompositeOperation = layer.blendMode;
+        rCtx.drawImage(flat, 0, 0, w, h);
+        rCtx.restore();
+      };
+
+      for (const bg of bgLayers) drawLayerFlat(bg);
+      const frameLayer = this.layers[frameIdx];
+      if (frameLayer && frameLayer.opacity > 0) drawLayerFlat(frameLayer);
+      for (const fg of fgLayers) drawLayerFlat(fg);
+    };
+
+    recorder.start();
+    const frameMs = Math.max(40, Math.round(1000 / Math.max(1, fps)));
+    for (const idx of seq) {
+      drawFrameIdx(idx);
+      await new Promise((r) => setTimeout(r, frameMs));
+    }
+    recorder.stop();
+    return donePromise;
   }
 }

@@ -25,7 +25,14 @@ export type PcIconName =
   | 'wand'
   | 'bucket'
   | 'symmetry'
-  | 'clear';
+  | 'clear'
+  | 'repeat'
+  | 'pingpong'
+  | 'oneshot'
+  | 'sliders'
+  | 'video'
+  | 'arrow-left'
+  | 'arrow-right';
 
 const ICON_PATHS: Record<PcIconName, string> = {
   eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.8" fill="currentColor" stroke="none"/>',
@@ -54,7 +61,14 @@ const ICON_PATHS: Record<PcIconName, string> = {
   wand: '<path d="M15 4l5 5-11 11-5-5 11-11Z"/><path d="M13 6l5 5"/>',
   bucket: '<path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M21 17a2 2 0 1 1-4 0c0-1.1 2-3.5 2-3.5s2 2.4 2 3.5Z" fill="currentColor" stroke="none"/>',
   symmetry: '<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M8 7l-4 5 4 5V7Z" fill="currentColor" stroke="none"/><path d="M16 7l4 5-4 5V7Z" fill="currentColor" stroke="none"/>',
-  clear: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>'
+  clear: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  pingpong: '<path d="m17 4 4 4-4 4"/><path d="M3 8h18"/><path d="m7 12-4 4 4 4"/><path d="M21 16H3"/>',
+  oneshot: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+  sliders: '<line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/>',
+  video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3v-4Z"/>',
+  'arrow-left': '<path d="m15 18-6-6 6-6"/>',
+  'arrow-right': '<path d="m9 18 6-6-6-6"/>'
 };
 
 export function pcSvg(name: PcIconName, size = 16): string {

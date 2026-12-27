@@ -128,6 +128,8 @@ export interface LayerItem {
   alphaLock: boolean;
   clippingMask?: boolean;
   isReference?: boolean;
+  frameHold?: number;
+  animRole?: AnimFrameRole;
   opacity: number;
   blendMode: BlendMode;
   vectors: VectorStrokeItem[];
@@ -143,6 +145,8 @@ export interface CanvasTransform {
 export type GuideMode = 'none' | 'grid2d' | 'isometric';
 export type SymmetryMode = 'none' | 'vertical' | 'horizontal' | 'quad';
 export type CanvasMode = 'infinity' | 'fixed' | 'animation';
+export type AnimPlayMode = 'loop' | 'ping-pong' | 'one-shot';
+export type AnimFrameRole = 'frame' | 'background' | 'foreground';
 
 export interface RecordedStroke {
   brushId: BrushId;

@@ -34,6 +34,8 @@ import {
   renderPerfectFreehandStroke
 } from '../engine/strokeRenderer';
 import type {
+  AnimFrameRole,
+  AnimPlayMode,
   BlendMode,
   BrushId,
   CanvasMode,
@@ -2000,6 +2002,7 @@ export class SketchApp {
   }
 
   private animationFps = 8;
+  private animPlayMode: AnimPlayMode = 'loop';
   private animTimer: number | null = null;
 
   private fitArtboardTransform(w: number, h: number): CanvasTransform {
@@ -2187,11 +2190,28 @@ export class SketchApp {
       this.renderAnimTimelineBar();
       return;
     }
+    const baseSeq = this.layers.getAnimationFrameSequence();
+    if (baseSeq.length === 0) return;
+    const seq =
+      this.animPlayMode === 'ping-pong' && baseSeq.length > 2
+        ? [...baseSeq, ...baseSeq.slice(1, -1).reverse()]
+        : baseSeq;
+
     this.layers.isPlayingAnimation = true;
+    let step = Math.max(0, seq.indexOf(this.layers.activeIndex));
     const intervalMs = Math.max(40, Math.round(1000 / this.animationFps));
     this.animTimer = window.setInterval(() => {
-      if (this.layers.layers.length === 0) return;
-      this.layers.activeIndex = (this.layers.activeIndex + 1) % this.layers.layers.length;
+      step++;
+      if (step >= seq.length) {
+        if (this.animPlayMode === 'one-shot') {
+          this.stopAnimationPlayback();
+          this.compositeAll();
+          this.renderAnimTimelineBar();
+          return;
+        }
+        step = 0;
+      }
+      this.layers.activeIndex = seq[step];
       this.compositeAll();
       const idxEl = document.getElementById('anim-frame-counter');
       if (idxEl) {
@@ -2214,6 +2234,171 @@ export class SketchApp {
     }
   }
 
+  private openAnimFrameOptions(idx: number): void {
+    const layer = this.layers.layers[idx];
+    if (!layer) return;
+    this.stopAnimationPlayback();
+    this.sheetBackdropEl.classList.add('open');
+    const hold = layer.frameHold ?? 1;
+    const role: AnimFrameRole = layer.animRole ?? 'frame';
+    this.sheetPanelEl.innerHTML = `
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3 class="sheet-title">Opsi Frame ${idx + 1}</h3>
+        <button class="pc-round-btn" id="close-sheet">${pcSvg('check', 15)}</button>
+      </div>
+      <div class="pc-card-group">
+        <div class="setting-row">
+          <span>Frame Hold (${hold}x)</span>
+          <input type="range" id="af-hold" min="1" max="8" step="1" value="${hold}" />
+        </div>
+        <div class="setting-row">
+          <span>Peran Layer</span>
+          <div style="display:flex;gap:4px">
+            <button class="pc-pill-btn" data-af-role="frame" style="${role === 'frame' ? 'background:var(--pc-accent);color:#fff' : ''}">Frame</button>
+            <button class="pc-pill-btn" data-af-role="background" style="${role === 'background' ? 'background:var(--pc-accent);color:#fff' : ''}">BG</button>
+            <button class="pc-pill-btn" data-af-role="foreground" style="${role === 'foreground' ? 'background:var(--pc-accent);color:#fff' : ''}">FG</button>
+          </div>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px">
+        <button class="pc-pill-btn" id="af-left" style="justify-content:center">${pcSvg('arrow-left', 15)}</button>
+        <button class="pc-pill-btn" id="af-right" style="justify-content:center">${pcSvg('arrow-right', 15)}</button>
+        <button class="pc-pill-btn" id="af-dup" style="justify-content:center">${pcSvg('copy', 15)}</button>
+        <button class="pc-pill-btn" id="af-del" style="justify-content:center;color:var(--pc-danger)">${pcSvg('trash', 15)}</button>
+      </div>
+    `;
+    this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    (this.getEl('af-hold') as HTMLInputElement).addEventListener('input', (e) => {
+      const val = Number((e.target as HTMLInputElement).value);
+      this.layers.setFrameHold(idx, val);
+      this.renderAnimTimelineBar();
+      this.scheduleAutoSave();
+    });
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-af-role]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.layers.setAnimRole(idx, btn.dataset.afRole as AnimFrameRole);
+        this.compositeAll();
+        this.renderAnimTimelineBar();
+        this.scheduleAutoSave();
+        this.openAnimFrameOptions(idx);
+      });
+    });
+    this.getEl('af-left').addEventListener('click', () => {
+      if (this.layers.moveLayer(idx, idx - 1)) {
+        this.compositeAll();
+        this.renderAnimTimelineBar();
+        this.scheduleAutoSave();
+        this.openAnimFrameOptions(idx - 1);
+      }
+    });
+    this.getEl('af-right').addEventListener('click', () => {
+      if (this.layers.moveLayer(idx, idx + 1)) {
+        this.compositeAll();
+        this.renderAnimTimelineBar();
+        this.scheduleAutoSave();
+        this.openAnimFrameOptions(idx + 1);
+      }
+    });
+    this.getEl('af-dup').addEventListener('click', () => {
+      this.layers.activeIndex = idx;
+      this.layers.duplicateActiveLayer();
+      this.compositeAll();
+      this.renderAnimTimelineBar();
+      this.scheduleAutoSave();
+      this.closeSheet();
+    });
+    this.getEl('af-del').addEventListener('click', () => {
+      if (!this.layers.deleteLayerAt(idx)) {
+        this.showToast('Minimal 1 frame');
+        return;
+      }
+      this.compositeAll();
+      this.updateTopBarState();
+      this.renderAnimTimelineBar();
+      this.scheduleAutoSave();
+      this.closeSheet();
+    });
+  }
+
+  private openAnimSettingsSheet(): void {
+    this.stopAnimationPlayback();
+    this.sheetBackdropEl.classList.add('open');
+    this.sheetPanelEl.innerHTML = `
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3 class="sheet-title">Pengaturan Animasi</h3>
+        <button class="pc-round-btn" id="close-sheet">${pcSvg('check', 15)}</button>
+      </div>
+      <div class="pc-card-group">
+        <div class="setting-row">
+          <span>Mode Putar</span>
+          <div style="display:flex;gap:4px">
+            <button class="pc-pill-btn" data-pm="loop" style="${this.animPlayMode === 'loop' ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('repeat', 14)} Loop</button>
+            <button class="pc-pill-btn" data-pm="ping-pong" style="${this.animPlayMode === 'ping-pong' ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('pingpong', 14)} Ping-Pong</button>
+            <button class="pc-pill-btn" data-pm="one-shot" style="${this.animPlayMode === 'one-shot' ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('oneshot', 14)} 1x</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <span>Kecepatan (${this.animationFps} FPS)</span>
+          <input type="range" id="as-fps" min="2" max="24" step="1" value="${this.animationFps}" />
+        </div>
+        <div class="setting-row">
+          <span>Onion Skin (Merah=Lalu, Hijau=Depan)</span>
+          <input type="checkbox" id="as-onion" ${this.layers.onionSkin ? 'checked' : ''} />
+        </div>
+        <div class="setting-row">
+          <span>Jumlah Frame Onion (${this.layers.onionFrames})</span>
+          <input type="range" id="as-oframes" min="1" max="3" step="1" value="${this.layers.onionFrames}" />
+        </div>
+        <div class="setting-row">
+          <span>Opasitas Onion (${Math.round(this.layers.onionOpacity * 100)}%)</span>
+          <input type="range" id="as-oop" min="0.1" max="0.6" step="0.05" value="${this.layers.onionOpacity}" />
+        </div>
+      </div>
+      <button class="pc-pill-btn xfer-primary-btn" id="as-export-video" style="width:100%;justify-content:center;height:44px;margin-top:10px">
+        ${pcSvg('video', 16)} Ekspor Video Animasi (.webm)
+      </button>
+    `;
+    this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-pm]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.animPlayMode = btn.dataset.pm as AnimPlayMode;
+        this.renderAnimTimelineBar();
+        this.scheduleAutoSave();
+        this.openAnimSettingsSheet();
+      });
+    });
+    (this.getEl('as-fps') as HTMLInputElement).addEventListener('input', (e) => {
+      this.animationFps = Number((e.target as HTMLInputElement).value);
+      this.renderAnimTimelineBar();
+      this.scheduleAutoSave();
+    });
+    (this.getEl('as-onion') as HTMLInputElement).addEventListener('change', (e) => {
+      this.layers.onionSkin = (e.target as HTMLInputElement).checked;
+      this.compositeAll();
+      this.renderAnimTimelineBar();
+    });
+    (this.getEl('as-oframes') as HTMLInputElement).addEventListener('input', (e) => {
+      this.layers.onionFrames = Number((e.target as HTMLInputElement).value);
+      this.compositeAll();
+    });
+    (this.getEl('as-oop') as HTMLInputElement).addEventListener('input', (e) => {
+      this.layers.onionOpacity = Number((e.target as HTMLInputElement).value);
+      this.compositeAll();
+    });
+    this.getEl('as-export-video').addEventListener('click', async () => {
+      try {
+        this.showToast('Merekam video animasi...');
+        const blob = await this.layers.exportAnimationVideoBlob(this.animationFps, this.animPlayMode);
+        this.downloadBlob(blob, `${slugifyFilename(this.currentProjectTitle)}.webm`);
+        this.showToast('Video .webm berhasil diekspor!');
+      } catch (err) {
+        this.showToast(err instanceof Error ? err.message : 'Gagal ekspor video');
+      }
+    });
+  }
+
   private renderAnimTimelineBar(): void {
     const bar = document.getElementById('anim-bar');
     if (!bar) return;
@@ -2224,13 +2409,20 @@ export class SketchApp {
     }
 
     const framesHtml = this.layers.layers
-      .map(
-        (_, idx) =>
-          `<button class="anim-frame-chip ${idx === this.layers.activeIndex ? 'active' : ''}" data-anim-f="${idx}" title="Frame ${idx + 1}">
+      .map((l, idx) => {
+        const badge =
+          l.animRole === 'background'
+            ? 'BG'
+            : l.animRole === 'foreground'
+              ? 'FG'
+              : (l.frameHold ?? 1) > 1
+                ? `${idx + 1}·${l.frameHold}x`
+                : `${idx + 1}`;
+        return `<button class="anim-frame-chip ${idx === this.layers.activeIndex ? 'active' : ''}" data-anim-f="${idx}" title="Tap lagi untuk Opsi Frame">
             <canvas class="anim-thumb-canvas" width="96" height="72" data-anim-thumb="${idx}"></canvas>
-            <span class="anim-thumb-idx">${idx + 1}</span>
-          </button>`
-      )
+            <span class="anim-thumb-idx">${badge}</span>
+          </button>`;
+      })
       .join('');
 
     bar.innerHTML = `
@@ -2241,12 +2433,8 @@ export class SketchApp {
       <div class="anim-frames-strip">${framesHtml}</div>
       <button class="anim-btn" id="anim-add-f" title="Tambah Frame Baru">${pcSvg('plus', 18)}</button>
       <button class="anim-btn" id="anim-dup-f" title="Duplikat Frame">${pcSvg('copy', 17)}</button>
-      <button class="anim-btn ${this.layers.onionSkin ? 'playing' : ''}" id="anim-onion" title="Onion Skin">${pcSvg('onion', 18)}</button>
-      <select class="anim-fps-sel" id="anim-fps-sel" title="FPS">
-        ${[4, 8, 12, 24]
-          .map((f) => `<option value="${f}" ${this.animationFps === f ? 'selected' : ''}>${f}fps</option>`)
-          .join('')}
-      </select>
+      <button class="anim-btn ${this.layers.onionSkin ? 'playing' : ''}" id="anim-onion" title="Onion Skin (Merah/Hijau)">${pcSvg('onion', 18)}</button>
+      <button class="anim-btn" id="anim-settings" title="Pengaturan Animasi & Ekspor Video">${pcSvg('sliders', 17)}</button>
     `;
     bar.classList.add('open');
 
@@ -2277,21 +2465,18 @@ export class SketchApp {
       this.compositeAll();
       this.renderAnimTimelineBar();
     });
-    (document.getElementById('anim-fps-sel') as HTMLSelectElement | null)?.addEventListener(
-      'change',
-      (e) => {
-        this.animationFps = Number((e.target as HTMLSelectElement).value) || 8;
-        if (this.layers.isPlayingAnimation) {
-          this.stopAnimationPlayback();
-          this.toggleAnimationPlayback();
-        }
-        this.scheduleAutoSave();
-      }
-    );
+    document.getElementById('anim-settings')?.addEventListener('click', () => {
+      this.openAnimSettingsSheet();
+    });
     bar.querySelectorAll<HTMLButtonElement>('[data-anim-f]').forEach((btn) => {
+      const idx = Number(btn.dataset.animF);
       btn.addEventListener('click', () => {
+        if (this.layers.activeIndex === idx && !this.layers.isPlayingAnimation) {
+          this.openAnimFrameOptions(idx);
+          return;
+        }
         this.stopAnimationPlayback();
-        this.layers.activeIndex = Number(btn.dataset.animF);
+        this.layers.activeIndex = idx;
         this.compositeAll();
         this.renderAnimTimelineBar();
       });
@@ -2734,6 +2919,8 @@ export class SketchApp {
           alphaLock: l.alphaLock,
           clippingMask: l.clippingMask,
           isReference: l.isReference,
+          frameHold: l.frameHold,
+          animRole: l.animRole,
           opacity: l.opacity,
           blendMode: l.blendMode,
           vectors: l.vectors,
@@ -2755,6 +2942,7 @@ export class SketchApp {
         canvasWidth: this.layers.canvasWidth,
         canvasHeight: this.layers.canvasHeight,
         fps: this.animationFps,
+        animPlayMode: this.animPlayMode,
         thumbnailBlob: thumbBlob,
         layers: serialized
       });
@@ -2774,6 +2962,7 @@ export class SketchApp {
       this.layers.canvasWidth = saved.canvasWidth ?? 0;
       this.layers.canvasHeight = saved.canvasHeight ?? 0;
       this.animationFps = saved.fps ?? 8;
+      this.animPlayMode = saved.animPlayMode ?? 'loop';
       if (this.layers.canvasMode !== 'infinity' && this.layers.canvasWidth > 0 && this.layers.canvasHeight > 0) {
         this.transform = this.fitArtboardTransform(this.layers.canvasWidth, this.layers.canvasHeight);
         if (this.layers.canvasMode === 'animation') {
@@ -2791,6 +2980,8 @@ export class SketchApp {
         target.alphaLock = Boolean(s.alphaLock);
         target.clippingMask = Boolean(s.clippingMask);
         target.isReference = Boolean(s.isReference);
+        target.frameHold = s.frameHold;
+        target.animRole = s.animRole;
         target.opacity = s.opacity;
         target.blendMode = s.blendMode;
         target.vectors = s.vectors ? [...s.vectors] : [];

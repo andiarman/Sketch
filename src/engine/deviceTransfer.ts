@@ -6,7 +6,7 @@ import {
   type SavedSketchPayload,
   type SerializedLayer
 } from './storage';
-import type { BlendMode, CanvasMode, VectorStrokeItem } from './types';
+import type { AnimFrameRole, AnimPlayMode, BlendMode, CanvasMode, VectorStrokeItem } from './types';
 
 const PEER_PREFIX = 'andiarman-sketch-xfer-';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -26,6 +26,8 @@ interface ManifestLayer {
   alphaLock?: boolean;
   clippingMask?: boolean;
   isReference?: boolean;
+  frameHold?: number;
+  animRole?: AnimFrameRole;
   opacity: number;
   blendMode: BlendMode;
   vectors?: VectorStrokeItem[];
@@ -42,6 +44,7 @@ interface BundleManifest {
   canvasWidth?: number;
   canvasHeight?: number;
   fps?: number;
+  animPlayMode?: AnimPlayMode;
   senderDevice: string;
   senderDeviceId: string;
   thumbnailMime: string | null;
@@ -114,6 +117,8 @@ export async function encodeSketchBundle(payload: SavedSketchPayload): Promise<U
       alphaLock: layer.alphaLock,
       clippingMask: layer.clippingMask,
       isReference: layer.isReference,
+      frameHold: layer.frameHold,
+      animRole: layer.animRole,
       opacity: layer.opacity,
       blendMode: layer.blendMode,
       vectors: layer.vectors,
@@ -131,6 +136,7 @@ export async function encodeSketchBundle(payload: SavedSketchPayload): Promise<U
     canvasWidth: payload.canvasWidth,
     canvasHeight: payload.canvasHeight,
     fps: payload.fps,
+    animPlayMode: payload.animPlayMode,
     senderDevice: getDeviceLabel(),
     senderDeviceId: getOrCreateDeviceId(),
     thumbnailMime: thumbMime,
@@ -202,6 +208,8 @@ export function decodeSketchBundle(bundle: Uint8Array): {
       alphaLock: ml.alphaLock,
       clippingMask: ml.clippingMask,
       isReference: ml.isReference,
+      frameHold: ml.frameHold,
+      animRole: ml.animRole,
       opacity: ml.opacity,
       blendMode: ml.blendMode,
       vectors: ml.vectors,
@@ -219,6 +227,7 @@ export function decodeSketchBundle(bundle: Uint8Array): {
     canvasWidth: manifest.canvasWidth,
     canvasHeight: manifest.canvasHeight,
     fps: manifest.fps,
+    animPlayMode: manifest.animPlayMode,
     thumbnailBlob,
     layers
   };
