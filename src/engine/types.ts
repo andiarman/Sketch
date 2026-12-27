@@ -31,6 +31,9 @@ export interface RawInputPoint {
   pressure: number;
   width: number;
   height: number;
+  pointerType?: string;
+  tiltX?: number;
+  tiltY?: number;
 }
 
 export interface StrokePoint {

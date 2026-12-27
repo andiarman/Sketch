@@ -63,17 +63,21 @@ export function computeStrokePoints(
       rawPressure = velocityPressure * 0.65 + areaPressure * 0.35;
     }
 
-    // Jika stylus asli terhubung (event.pressure bukan 0.5 default)
-    if (p.pressure > 0 && Math.abs(p.pressure - 0.5) > 0.01) {
-      rawPressure = p.pressure;
+    // Jika stylus asli terhubung (pointerType === 'pen' atau event.pressure bukan 0.5 default)
+    if (p.pointerType === 'pen' || (p.pressure > 0 && Math.abs(p.pressure - 0.5) > 0.01)) {
+      rawPressure = Math.max(0.02, p.pressure);
     }
 
     // Haluskan transisi tekanan agar ketebalan tidak melonjak tiba-tiba
     const smoothedPressure = prevPressure + (rawPressure - prevPressure) * 0.32;
     prevPressure = smoothedPressure;
 
+    // Efek kemiringan stylus (tilt shading) untuk pen tablet / Apple Pencil
+    const tiltDeg = p.pointerType === 'pen' ? Math.hypot(p.tiltX ?? 0, p.tiltY ?? 0) : 0;
+    const tiltBoost = Math.min(1, tiltDeg / 65);
+
     // Rumus radius variabel
-    let radius = baseRadius * (0.5 + (smoothedPressure - 0.5) * preset.thinning * 1.4);
+    let radius = baseRadius * (0.5 + (smoothedPressure - 0.5) * preset.thinning * 1.4) * (1 + tiltBoost * 0.65);
     radius = Math.max(0.45, radius);
 
     // Taper awal & akhir agar ujung goresan meruncing

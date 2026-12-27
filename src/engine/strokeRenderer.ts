@@ -224,21 +224,30 @@ export function renderPerfectFreehandStroke(
 ): void {
   if (rawPoints.length === 0) return;
 
-  const hasStylusPressure = rawPoints.some((p) => p.pressure > 0 && Math.abs(p.pressure - 0.5) > 0.01);
-  const hasAreaData = rawPoints.some((p) => p.width > 1.5 || p.height > 1.5);
+  const hasPenPointer = rawPoints.some((p) => p.pointerType === 'pen');
+  const hasStylusPressure =
+    hasPenPointer || rawPoints.some((p) => p.pressure > 0 && Math.abs(p.pressure - 0.5) > 0.01);
+  const hasAreaData = !hasPenPointer && rawPoints.some((p) => p.width > 1.5 || p.height > 1.5);
   const useArea = pressureMode === 'area' && hasAreaData;
 
+  let avgTiltBoost = 0;
   const inputPts = rawPoints.map((p) => {
     let pressure = p.pressure;
-    if (useArea) {
+    if (hasPenPointer) {
+      const tiltDeg = Math.hypot(p.tiltX ?? 0, p.tiltY ?? 0);
+      const tiltFactor = Math.min(1, tiltDeg / 65);
+      avgTiltBoost += tiltFactor;
+      pressure = Math.max(0.02, Math.min(1, p.pressure * (1 + tiltFactor * 0.35)));
+    } else if (useArea) {
       const area = p.width * p.height;
       pressure = Math.max(0.08, Math.min(1, (area - 80) / 1400));
     }
     return [p.x, p.y, pressure];
   });
+  avgTiltBoost = rawPoints.length > 0 ? avgTiltBoost / rawPoints.length : 0;
 
   const outline = getStroke(inputPts, {
-    size: preset.size,
+    size: preset.size * (1 + avgTiltBoost * 0.5),
     thinning: preset.thinning,
     smoothing: 0.62,
     streamline: preset.streamline,

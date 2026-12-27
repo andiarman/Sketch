@@ -112,6 +112,7 @@ export class SketchApp {
   private quickShapeTimer: number | null = null;
   private quickShapeSnapped = false;
   private isColorDropping = false;
+  private notifiedPen = false;
 
   private thumbSettings: ThumbSettings = {
     offsetMode: 'off',
@@ -581,9 +582,10 @@ export class SketchApp {
     return { dx: 0, dy: 0 };
   }
 
-  private clientToCanvas(clientX: number, clientY: number): { x: number; y: number } {
+  private clientToCanvas(clientX: number, clientY: number, pointerType = 'touch'): { x: number; y: number } {
     const rect = this.viewportEl.getBoundingClientRect();
-    const { dx, dy } = this.getEffectiveOffset();
+    const useThumbOffset = pointerType === 'touch';
+    const { dx, dy } = useThumbOffset ? this.getEffectiveOffset() : { dx: 0, dy: 0 };
     const vx = clientX - rect.left + dx;
     const vy = clientY - rect.top + dy;
     return {
@@ -776,7 +778,12 @@ export class SketchApp {
     this.filter2D.reset();
     this.rawStroke = [];
 
-    const pos = this.clientToCanvas(e.clientX, e.clientY);
+    if (e.pointerType === 'pen' && !this.notifiedPen) {
+      this.notifiedPen = true;
+      this.showToast('Stylus / Apple Pencil terdeteksi (Pressure + Tilt aktif)');
+    }
+
+    const pos = this.clientToCanvas(e.clientX, e.clientY, e.pointerType);
     const filtered = this.filter2D.filter(pos.x, pos.y, e.timeStamp);
     this.rawStroke.push({
       x: filtered.x,
@@ -784,12 +791,15 @@ export class SketchApp {
       timeStamp: e.timeStamp,
       pressure: e.pressure,
       width: e.width,
-      height: e.height
+      height: e.height,
+      pointerType: e.pointerType,
+      tiltX: e.tiltX,
+      tiltY: e.tiltY
     });
 
     document.body.classList.add('is-drawing');
     this.setZenMusicVolume(0.85);
-    this.updateCrosshair(e.clientX, e.clientY, true);
+    this.updateCrosshair(e.clientX, e.clientY, e.pointerType === 'touch');
     this.renderLivePreview([]);
   }
 
@@ -798,7 +808,7 @@ export class SketchApp {
     const events = coalesced.length > 0 ? coalesced : [e];
 
     for (const sub of events) {
-      const pos = this.clientToCanvas(sub.clientX, sub.clientY);
+      const pos = this.clientToCanvas(sub.clientX, sub.clientY, sub.pointerType);
       const filtered = this.filter2D.filter(pos.x, pos.y, sub.timeStamp);
       this.rawStroke.push({
         x: filtered.x,
@@ -806,26 +816,32 @@ export class SketchApp {
         timeStamp: sub.timeStamp,
         pressure: sub.pressure,
         width: sub.width,
-        height: sub.height
+        height: sub.height,
+        pointerType: sub.pointerType,
+        tiltX: sub.tiltX,
+        tiltY: sub.tiltY
       });
     }
 
     const predictedRaw: RawInputPoint[] = [];
     if (typeof e.getPredictedEvents === 'function') {
       for (const pred of e.getPredictedEvents()) {
-        const pos = this.clientToCanvas(pred.clientX, pred.clientY);
+        const pos = this.clientToCanvas(pred.clientX, pred.clientY, pred.pointerType);
         predictedRaw.push({
           x: pos.x,
           y: pos.y,
           timeStamp: pred.timeStamp,
           pressure: pred.pressure,
           width: pred.width,
-          height: pred.height
+          height: pred.height,
+          pointerType: pred.pointerType,
+          tiltX: pred.tiltX,
+          tiltY: pred.tiltY
         });
       }
     }
 
-    this.updateCrosshair(e.clientX, e.clientY, true);
+    this.updateCrosshair(e.clientX, e.clientY, e.pointerType === 'touch');
     this.scheduleLivePreview(predictedRaw);
 
     if (this.quickShapeTimer) clearTimeout(this.quickShapeTimer);
