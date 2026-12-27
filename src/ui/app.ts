@@ -2610,13 +2610,13 @@ export class SketchApp {
         <button class="gal-filter-btn ${this.galleryFilter === 'mine' ? 'active' : ''}" data-gfilter="mine">Punya Saya</button>
         <button class="gal-filter-btn ${this.galleryFilter === 'shared' ? 'active' : ''}" data-gfilter="shared">${pcSvg('users', 12)} Artboard Bersama</button>
       </div>
-      ${this.galleryFilter === 'shared' ? '<div class="open-rooms-section" id="open-rooms-section"><div style="font-size:12px;color:var(--pc-gallery-name)">Mencari artboard bersama yang sedang terbuka...</div></div>' : ''}
+      ${this.galleryFilter === 'shared' || this.galleryFilter === 'all' ? `<div class="open-rooms-section" id="open-rooms-section" style="${this.galleryFilter === 'all' ? 'display:none' : ''}"><div style="font-size:12px;color:var(--pc-gallery-name)">Mencari artboard bersama yang sedang terbuka...</div></div>` : ''}
       <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div id="gal-empty-state" style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px;cursor:pointer">Belum ada karya di filter ini. Tekan <b>+</b> untuk membuat, atau <b>Gabung</b> untuk masuk artboard bersama.</div>'}</div>
       <div class="xfer-modal-backdrop" id="xfer-modal"></div>
     `;
     this.galleryScreenEl.classList.add('open');
 
-    if (this.galleryFilter === 'shared') {
+    if (this.galleryFilter === 'shared' || this.galleryFilter === 'all') {
       this.subscribeOpenRoomsSection();
     } else if (this.lobbyUnsubscribe) {
       this.lobbyUnsubscribe();
@@ -4181,9 +4181,16 @@ export class SketchApp {
       const sec = document.getElementById('open-rooms-section');
       if (!sec || !document.body.contains(sec)) return;
       if (rooms.length === 0) {
-        sec.innerHTML = `<div style="font-size:12px;color:var(--pc-gallery-size);padding:4px 0">Belum ada ruang artboard bersama yang sedang aktif saat ini.</div>`;
+        if (this.galleryFilter === 'all') {
+          sec.style.display = 'none';
+          sec.innerHTML = '';
+        } else {
+          sec.style.display = 'flex';
+          sec.innerHTML = `<div style="font-size:12px;color:var(--pc-gallery-size);padding:4px 0">Belum ada ruang artboard bersama yang sedang aktif saat ini.</div>`;
+        }
         return;
       }
+      sec.style.display = 'flex';
       sec.innerHTML = `
         <div style="font-size:12px;font-weight:700;color:var(--pc-gallery-title)">Artboard Bersama Sedang Aktif (${rooms.length})</div>
         ${rooms
@@ -4234,14 +4241,14 @@ export class SketchApp {
       try {
         if (!this.displayCanvas || this.displayCanvas.width === 0) return undefined;
         const c = document.createElement('canvas');
-        c.width = 84;
-        c.height = 112;
+        c.width = 64;
+        c.height = 84;
         const ctx = c.getContext('2d');
         if (!ctx) return undefined;
         ctx.fillStyle = this.layers.backgroundColor || '#ffffff';
         ctx.fillRect(0, 0, c.width, c.height);
         ctx.drawImage(this.displayCanvas, 0, 0, c.width, c.height);
-        return c.toDataURL('image/jpeg', 0.45);
+        return c.toDataURL('image/jpeg', 0.38);
       } catch {
         return undefined;
       }

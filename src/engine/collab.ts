@@ -471,7 +471,7 @@ const lobbyRooms = new Map<string, OpenRoomListing>();
 function pruneStaleRooms(): void {
   const now = Date.now();
   for (const [code, r] of lobbyRooms.entries()) {
-    if (now - r.updatedAt > 45000) lobbyRooms.delete(code);
+    if (now - r.updatedAt > 10 * 60 * 1000) lobbyRooms.delete(code);
   }
 }
 
@@ -492,9 +492,14 @@ export function ensureLobbyHostOrAnnounce(listing: OpenRoomListing | null): void
 
   // Publish globally over HTTPS so every other device sees it in real time
   const payload = JSON.stringify({ kind: 'room', listing });
+  const body =
+    payload.length > 3500
+      ? JSON.stringify({ kind: 'room', listing: { ...listing, previewDataUrl: undefined } })
+      : payload;
   void fetch(NTFY_LOBBY_URL, {
     method: 'POST',
-    body: payload.length > 3800 ? JSON.stringify({ kind: 'room', listing: { ...listing, previewDataUrl: undefined } }) : payload
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body
   }).catch(() => {});
 }
 
@@ -550,8 +555,11 @@ export async function fetchOpenCollabRooms(): Promise<OpenRoomListing[]> {
 
   try {
     const ctrl = new AbortController();
-    const t = window.setTimeout(() => ctrl.abort(), 3500);
-    const res = await fetch(`${NTFY_LOBBY_URL}/json?poll=1&since=2m`, { signal: ctrl.signal });
+    const t = window.setTimeout(() => ctrl.abort(), 7000);
+    const res = await fetch(`${NTFY_LOBBY_URL}/json?poll=1&since=10m`, {
+      cache: 'no-store',
+      signal: ctrl.signal
+    });
     clearTimeout(t);
     if (res.ok) {
       const text = await res.text();
@@ -561,6 +569,10 @@ export async function fetchOpenCollabRooms(): Promise<OpenRoomListing[]> {
     }
   } catch {}
 
+  const now = Date.now();
+  for (const [code, r] of collected.entries()) {
+    if (now - r.updatedAt > 10 * 60 * 1000) collected.delete(code);
+  }
   return Array.from(collected.values());
 }
 
@@ -571,13 +583,21 @@ export function subscribeOpenCollabRooms(onRooms: (rooms: OpenRoomListing[]) => 
 
   const emit = () => {
     if (closed) return;
+    const now = Date.now();
+    for (const [code, r] of liveMap.entries()) {
+      if (now - r.updatedAt > 10 * 60 * 1000) liveMap.delete(code);
+    }
     onRooms(Array.from(liveMap.values()));
   };
 
   const pollOnce = () => {
     void fetchOpenCollabRooms().then((initial) => {
-      liveMap.clear();
-      for (const r of initial) liveMap.set(r.roomCode, r);
+      for (const r of initial) {
+        const prev = liveMap.get(r.roomCode);
+        if (!prev || r.updatedAt >= prev.updatedAt) {
+          liveMap.set(r.roomCode, r);
+        }
+      }
       emit();
     });
   };
@@ -585,7 +605,7 @@ export function subscribeOpenCollabRooms(onRooms: (rooms: OpenRoomListing[]) => 
   const pollTimer = window.setInterval(pollOnce, 5000);
 
   try {
-    es = new EventSource(`${NTFY_LOBBY_URL}/sse?since=2m`);
+    es = new EventSource(`${NTFY_LOBBY_URL}/sse?since=10m`);
     es.onmessage = (e) => {
       applyLobbyEventJson(e.data, liveMap);
       emit();
