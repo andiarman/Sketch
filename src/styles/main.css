@@ -1866,6 +1866,14 @@ body.right-handed .pc-drag-card {
   gap: 6px;
 }
 .collab-hud.open { display: flex; }
+body.in-gallery .collab-hud,
+body.in-gallery .collab-chat-box,
+body.in-gallery .ruler-hud,
+body:has(.gallery-screen.open) .collab-hud,
+body:has(.gallery-screen.open) .collab-chat-box,
+body:has(.gallery-screen.open) .ruler-hud {
+  display: none !important;
+}
 .collab-chat-box {
   position: fixed;
   top: calc(env(safe-area-inset-top, 0px) + 90px);

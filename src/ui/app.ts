@@ -2462,6 +2462,9 @@ export class SketchApp {
   }
 
   private async openGalleryScreen(saveFirst = true): Promise<void> {
+    document.body.classList.add('in-gallery');
+    this.chatOpen = false;
+    this.renderCollabChatBox();
     if (saveFirst) {
       await this.persistNow();
     }
@@ -2536,6 +2539,7 @@ export class SketchApp {
     });
 
     this.getEl('gal-close').addEventListener('click', () => {
+      document.body.classList.remove('in-gallery');
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#canvas=${encodeURIComponent(this.currentProjectId)}`);
       this.galleryScreenEl.classList.remove('open');
     });
@@ -2632,6 +2636,7 @@ export class SketchApp {
         this.applyStageTransform();
         this.updateTopBarState();
         this.renderAnimTimelineBar();
+        document.body.classList.remove('in-gallery');
         this.galleryScreenEl.classList.remove('open');
       });
     });
@@ -2868,6 +2873,7 @@ export class SketchApp {
           `${window.location.pathname}?canvas=${encodeURIComponent(this.currentProjectId)}`
         );
         close();
+        document.body.classList.remove('in-gallery');
         this.galleryScreenEl.classList.remove('open');
         void this.persistNow();
         this.openSketch3DWorkspace(true);
@@ -2900,6 +2906,7 @@ export class SketchApp {
         `${window.location.pathname}${window.location.search}#canvas=${encodeURIComponent(this.currentProjectId)}`
       );
       close();
+      document.body.classList.remove('in-gallery');
       this.applyStageTransform();
       this.updateTopBarState();
       this.renderAnimTimelineBar();
@@ -4409,6 +4416,7 @@ export class SketchApp {
           this.transform = { scale: 1, tx: 0, ty: 0 };
         }
         onDone?.();
+        document.body.classList.remove('in-gallery');
         this.galleryScreenEl.classList.remove('open');
         this.applyStageTransform();
         this.compositeAll();
