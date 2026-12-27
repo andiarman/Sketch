@@ -330,6 +330,9 @@ export class SketchApp {
 
       <!-- Precision Ruler & Fengshui HUD Bar -->
       <div class="ruler-hud ui-chrome" id="ruler-hud"></div>
+
+      <!-- 3D Sketch Workspace (Spetchpad) -->
+      <div class="sketch3d-workspace" id="sketch3d-workspace"></div>
     `;
 
     this.viewportEl = this.getEl('viewport');
@@ -2314,11 +2317,13 @@ export class SketchApp {
       list.map(async (item) => {
         const thumbUrl = item.thumbnailBlob ? URL.createObjectURL(item.thumbnailBlob) : '';
         const modeTag =
-          item.canvasMode === 'animation'
-            ? `${pcSvg('film', 12)} ${item.layers.length}f • ${item.fps || 8}fps`
-            : item.canvasMode === 'fixed' && item.canvasWidth && item.canvasHeight
-              ? `${pcSvg('canvas', 12)} ${item.canvasWidth}×${item.canvasHeight}`
-              : `${pcSvg('infinity', 12)} ${item.layers.length} layers`;
+          item.canvasMode === 'sketch3d'
+            ? `${pcSvg('cube', 12)} Sketch 3D`
+            : item.canvasMode === 'animation'
+              ? `${pcSvg('film', 12)} ${item.layers.length}f • ${item.fps || 8}fps`
+              : item.canvasMode === 'fixed' && item.canvasWidth && item.canvasHeight
+                ? `${pcSvg('canvas', 12)} ${item.canvasWidth}×${item.canvasHeight}`
+                : `${pcSvg('infinity', 12)} ${item.layers.length} layers`;
         return `
           <div class="gallery-card" data-open-id="${item.id}">
             <div class="gallery-thumb">
@@ -2509,6 +2514,11 @@ export class SketchApp {
             <span class="nc-mode-name">Animasi</span>
             <span class="nc-mode-desc">Frame & Play</span>
           </button>
+          <button class="nc-mode-btn" data-nc-mode="sketch3d">
+            <span class="nc-mode-icon">${pcSvg('cube', 22)}</span>
+            <span class="nc-mode-name">Sketch 3D</span>
+            <span class="nc-mode-desc">Ruang 3D (Spetchpad)</span>
+          </button>
         </div>
 
         <div id="nc-size-section" style="display:none;flex-direction:column;gap:8px">
@@ -2558,7 +2568,7 @@ export class SketchApp {
         selectedMode = btn.dataset.ncMode as CanvasMode;
         modal.querySelectorAll('[data-nc-mode]').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        sizeSec.style.display = selectedMode === 'infinity' ? 'none' : 'flex';
+        sizeSec.style.display = selectedMode === 'fixed' || selectedMode === 'animation' ? 'flex' : 'none';
         animSec.style.display = selectedMode === 'animation' ? 'flex' : 'none';
       });
     });
@@ -2581,10 +2591,30 @@ export class SketchApp {
       this.stopAnimationPlayback();
       this.currentProjectId = `artwork-${Date.now()}`;
       this.currentProjectTitle =
-        selectedMode === 'animation' ? `Animasi ${nextIdx}` : `Artwork ${nextIdx}`;
+        selectedMode === 'sketch3d'
+          ? `Sketch 3D ${nextIdx}`
+          : selectedMode === 'animation'
+            ? `Animasi ${nextIdx}`
+            : `Artwork ${nextIdx}`;
       this.layers = new LayerManager(this.logicalW, this.logicalH);
       this.layers.canvasMode = selectedMode;
       this.recordedStrokes = [];
+
+      if (selectedMode === 'sketch3d') {
+        this.layers.canvasWidth = 0;
+        this.layers.canvasHeight = 0;
+        this.transform = { scale: 1, tx: 0, ty: 0 };
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}?canvas=${encodeURIComponent(this.currentProjectId)}`
+        );
+        close();
+        this.galleryScreenEl.classList.remove('open');
+        void this.persistNow();
+        this.openSketch3DWorkspace();
+        return;
+      }
 
       if (selectedMode === 'infinity') {
         this.layers.canvasWidth = 0;
@@ -3501,6 +3531,10 @@ export class SketchApp {
       this.layers.canvasHeight = saved.canvasHeight ?? 0;
       this.animationFps = saved.fps ?? 8;
       this.animPlayMode = saved.animPlayMode ?? 'loop';
+      if (this.layers.canvasMode === 'sketch3d') {
+        this.openSketch3DWorkspace();
+        return;
+      }
       if (this.layers.canvasMode !== 'infinity' && this.layers.canvasWidth > 0 && this.layers.canvasHeight > 0) {
         this.transform = this.fitArtboardTransform(this.layers.canvasWidth, this.layers.canvasHeight);
         if (this.layers.canvasMode === 'animation') {
@@ -3568,5 +3602,28 @@ export class SketchApp {
     this.toastTimer = window.setTimeout(() => {
       this.toastEl.classList.remove('show');
     }, 1800);
+  }
+
+  private openSketch3DWorkspace(): void {
+    const ws = document.getElementById('sketch3d-workspace');
+    if (!ws) return;
+    ws.classList.add('open');
+    ws.innerHTML = `
+      <button class="sketch3d-back-btn" id="sketch3d-back-btn" title="Kembali ke Dashboard">
+        ${pcSvg('arrow-left', 14)} Dashboard
+      </button>
+      <iframe class="sketch3d-frame" src="./spetchpad/index.html" allow="fullscreen"></iframe>
+    `;
+    document.getElementById('sketch3d-back-btn')?.addEventListener('click', () => {
+      this.closeSketch3DWorkspace();
+      void this.openGalleryScreen(false);
+    });
+  }
+
+  private closeSketch3DWorkspace(): void {
+    const ws = document.getElementById('sketch3d-workspace');
+    if (!ws) return;
+    ws.classList.remove('open');
+    ws.innerHTML = '';
   }
 }

@@ -144,7 +144,7 @@ export interface CanvasTransform {
 
 export type GuideMode = 'none' | 'grid2d' | 'isometric';
 export type SymmetryMode = 'none' | 'vertical' | 'horizontal' | 'quad';
-export type CanvasMode = 'infinity' | 'fixed' | 'animation';
+export type CanvasMode = 'infinity' | 'fixed' | 'animation' | 'sketch3d';
 export type AnimPlayMode = 'loop' | 'ping-pong' | 'one-shot';
 export type AnimFrameRole = 'frame' | 'background' | 'foreground';
 
