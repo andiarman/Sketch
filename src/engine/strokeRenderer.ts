@@ -69,6 +69,32 @@ export const BRUSH_PRESETS: Record<BrushId, BrushPreset> = {
     streamline: 0.42,
     textureUrl: 'grit'
   },
+  charcoal: {
+    id: 'charcoal',
+    name: 'Charcoal (Arang)',
+    size: 16,
+    thinning: 0.55,
+    taperStart: 6,
+    taperEnd: 12,
+    velocityScale: 2.3,
+    minOpacity: 0.5,
+    maxOpacity: 0.85,
+    streamline: 0.35,
+    textureUrl: 'grit'
+  },
+  watercolour: {
+    id: 'watercolour',
+    name: 'Watercolour',
+    size: 28,
+    thinning: 0.35,
+    taperStart: 12,
+    taperEnd: 18,
+    velocityScale: 2.8,
+    minOpacity: 0.3,
+    maxOpacity: 0.48,
+    streamline: 0.55,
+    textureUrl: 'acrylic'
+  },
   marker: {
     id: 'marker',
     name: 'Spidol Halus',

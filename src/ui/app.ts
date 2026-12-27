@@ -88,6 +88,7 @@ export class SketchApp {
   private brushOpacity = 1.0;
   private customThinning = BRUSH_PRESETS.inking.thinning;
   private customStreamline = BRUSH_PRESETS.inking.streamline;
+  private customTaper = BRUSH_PRESETS.inking.taperEnd;
   private activeColor = '#0f172a';
   private paletteColors = [...QUICK_SWATCHES];
   private activeFlowerUrl: string = ZEN_FLOWERS[0].url;
@@ -503,6 +504,7 @@ export class SketchApp {
     this.customSize = p.size;
     this.customThinning = p.thinning;
     this.customStreamline = p.streamline;
+    this.customTaper = p.taperEnd;
     this.setToolMode(id === 'eraser' ? 'eraser' : 'brush');
     this.updateSideSlidersUI();
   }
@@ -515,6 +517,7 @@ export class SketchApp {
       size: this.customSize,
       thinning: this.customThinning,
       streamline: this.customStreamline,
+      taperEnd: this.customTaper,
       maxOpacity: isSmudge ? Math.min(0.28, this.brushOpacity * 0.35) : this.brushOpacity * base.maxOpacity,
       isEraser: this.toolMode === 'eraser'
     };
@@ -1013,6 +1016,7 @@ export class SketchApp {
       <div class="pc-card-group" style="margin-top:12px">
         <div class="setting-row"><span>Thinning (Tebal-Tipis)</span><input type="range" id="st-thin" min="0" max="1" step="0.05" value="${this.customThinning}" /></div>
         <div class="setting-row"><span>Streamline (Kehalusan)</span><input type="range" id="st-stream" min="0" max="0.9" step="0.05" value="${this.customStreamline}" /></div>
+        <div class="setting-row"><span>Taper (Ujung Runcing)</span><input type="range" id="st-taper" min="0" max="40" step="2" value="${this.customTaper}" /></div>
       </div>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
@@ -1021,6 +1025,9 @@ export class SketchApp {
     });
     (this.getEl('st-stream') as HTMLInputElement).addEventListener('input', (e) => {
       this.customStreamline = Number((e.target as HTMLInputElement).value);
+    });
+    (this.getEl('st-taper') as HTMLInputElement).addEventListener('input', (e) => {
+      this.customTaper = Number((e.target as HTMLInputElement).value);
     });
     this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-brush]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1138,19 +1145,49 @@ export class SketchApp {
       )
       .join('');
 
+    const activeLayer = this.layers.getActiveLayer();
     this.sheetPanelEl.innerHTML = `
       <div class="sheet-grabber"></div>
       <div class="sheet-header">
         <h3 class="sheet-title">Layers (${this.layers.layers.length} / ∞)</h3>
         <div style="display:flex;gap:6px">
-          <button class="pc-round-btn" id="btn-add-layer">+</button>
-          <button class="pc-round-btn" id="btn-del-layer" style="color:var(--pc-danger)">🗑</button>
+          <button class="pc-round-btn" id="btn-dup-layer" title="Duplicate">⧉</button>
+          <button class="pc-round-btn" id="btn-merge-layer" title="Merge Down">⤵</button>
+          <button class="pc-round-btn" id="btn-add-layer" title="Add Layer">+</button>
+          <button class="pc-round-btn" id="btn-del-layer" style="color:var(--pc-danger)" title="Delete">🗑</button>
           <button class="pc-round-btn" id="close-sheet">✓</button>
+        </div>
+      </div>
+      <div class="pc-card-group">
+        <div class="setting-row">
+          <span>${activeLayer.name} Opacity (${Math.round(activeLayer.opacity * 100)}%)</span>
+          <input type="range" id="rng-layer-op" min="0" max="1" step="0.05" value="${activeLayer.opacity}" />
         </div>
       </div>
       <div class="layer-list">${rows}</div>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    (this.getEl('rng-layer-op') as HTMLInputElement).addEventListener('input', (e) => {
+      this.layers.setOpacity(this.layers.activeIndex, Number((e.target as HTMLInputElement).value));
+      this.compositeAll();
+    });
+    this.getEl('btn-dup-layer').addEventListener('click', () => {
+      this.layers.duplicateActiveLayer();
+      this.compositeAll();
+      this.updateTopBarState();
+      this.renderLayersSheet();
+      this.showToast('Layer duplicated');
+    });
+    this.getEl('btn-merge-layer').addEventListener('click', () => {
+      if (this.layers.mergeDownActiveLayer()) {
+        this.compositeAll();
+        this.updateTopBarState();
+        this.renderLayersSheet();
+        this.showToast('Merged down');
+      } else {
+        this.showToast('Tidak ada layer di bawahnya');
+      }
+    });
     this.getEl('btn-add-layer').addEventListener('click', () => {
       this.layers.addLayer();
       this.updateTopBarState();
@@ -1223,7 +1260,8 @@ export class SketchApp {
             </select>
           </div>
           <div class="setting-row"><span>Time-Lapse Replay (${this.recordedStrokes.length} strokes)</span><button class="pc-action-btn" id="btn-timelapse">▶ Play</button></div>
-          <div class="setting-row"><span>Canvas Type</span><span style="color:var(--pc-title)">Infinite Sparse-Tile (512px)</span></div>
+          <div class="setting-row"><span>Canvas Info</span><span style="color:var(--pc-title)">${this.layers.layers.length} layers • ${this.layers.getTotalTileCount()} tiles (512px)</span></div>
+          <div class="setting-row"><span>Background Color</span><input type="color" id="bg-color-pick" value="${this.layers.backgroundColor}" style="width:44px;height:28px;border:none;background:none" /></div>
         </div>
       `;
     } else if (this.actionsTab === 'share') {
@@ -1338,6 +1376,11 @@ export class SketchApp {
         this.closeSheet();
         void this.playTimelapse();
       });
+      (this.getEl('bg-color-pick') as HTMLInputElement).addEventListener('input', (e) => {
+        this.layers.backgroundColor = (e.target as HTMLInputElement).value;
+        this.compositeAll();
+        this.scheduleAutoSave();
+      });
     } else if (this.actionsTab === 'share') {
       this.getEl('btn-dl-png').addEventListener('click', async () => {
         this.downloadBlob(await this.layers.exportPngBlob(true), `${slugifyFilename(this.currentProjectTitle)}.png`);
@@ -1390,14 +1433,15 @@ export class SketchApp {
   }
 
   private renderAdjustmentsSheet(): void {
-    const params: AdjustmentParams = { brightness: 0, contrast: 0, saturation: 0, blur: 0, invert: false };
+    const params: AdjustmentParams = { hue: 0, brightness: 0, contrast: 0, saturation: 0, blur: 0, invert: false };
     this.sheetPanelEl.innerHTML = `
       <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Adjustments</h3>
+        <h3 class="sheet-title">Adjustments (HSB & Filter)</h3>
         <button class="pc-round-btn" id="close-sheet">✕</button>
       </div>
       <div class="pc-card-group">
+        <div class="setting-row"><span>Hue</span><input type="range" id="adj-h" min="-180" max="180" value="0" /></div>
         <div class="setting-row"><span>Brightness</span><input type="range" id="adj-b" min="-80" max="80" value="0" /></div>
         <div class="setting-row"><span>Contrast</span><input type="range" id="adj-c" min="-80" max="80" value="0" /></div>
         <div class="setting-row"><span>Saturation</span><input type="range" id="adj-s" min="-100" max="100" value="0" /></div>
@@ -1408,6 +1452,7 @@ export class SketchApp {
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
     this.getEl('btn-apply-adj').addEventListener('click', () => {
+      params.hue = Number((this.getEl('adj-h') as HTMLInputElement).value);
       params.brightness = Number((this.getEl('adj-b') as HTMLInputElement).value);
       params.contrast = Number((this.getEl('adj-c') as HTMLInputElement).value);
       params.saturation = Number((this.getEl('adj-s') as HTMLInputElement).value);
@@ -1434,6 +1479,10 @@ export class SketchApp {
         <div class="setting-row"><span>Move Y</span><input type="range" id="tr-dy" min="-200" max="200" value="0" /></div>
         <div class="setting-row"><span>Uniform Scale</span><input type="range" id="tr-sc" min="25" max="250" value="100" /></div>
         <div class="setting-row"><span>Rotate</span><input type="range" id="tr-rot" min="-180" max="180" value="0" /></div>
+        <div class="setting-row" style="justify-content:space-around">
+          <button class="pc-pill-btn" id="tr-rot45">↻ 45°</button>
+          <button class="pc-pill-btn" id="tr-reset">Reset</button>
+        </div>
       </div>
       <div style="display:flex;gap:8px">
         <button class="pc-pill-btn" id="btn-cancel-tr" style="flex:1;padding:12px">Cancel</button>
@@ -1446,6 +1495,16 @@ export class SketchApp {
       this.drawGuidesOverlay();
       this.closeSheet();
     };
+    this.getEl('tr-rot45').addEventListener('click', () => {
+      const rotEl = this.getEl('tr-rot') as HTMLInputElement;
+      rotEl.value = String(((Number(rotEl.value) + 45 + 180) % 360) - 180);
+    });
+    this.getEl('tr-reset').addEventListener('click', () => {
+      (this.getEl('tr-dx') as HTMLInputElement).value = '0';
+      (this.getEl('tr-dy') as HTMLInputElement).value = '0';
+      (this.getEl('tr-sc') as HTMLInputElement).value = '100';
+      (this.getEl('tr-rot') as HTMLInputElement).value = '0';
+    });
     this.getEl('close-sheet').addEventListener('click', cleanup);
     this.getEl('btn-cancel-tr').addEventListener('click', cleanup);
     this.getEl('btn-apply-tr').addEventListener('click', () => {

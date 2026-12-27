@@ -1,4 +1,5 @@
 export interface AdjustmentParams {
+  hue: number;        // -180..180
   brightness: number; // -100..100
   contrast: number;   // -100..100
   saturation: number; // -100..100
@@ -26,7 +27,7 @@ export function applyCanvasFilter(
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
-  ctx.filter = `brightness(${b}%) contrast(${c}%) saturate(${s}%) blur(${params.blur}px) invert(${inv}%)`;
+  ctx.filter = `hue-rotate(${params.hue}deg) brightness(${b}%) contrast(${c}%) saturate(${s}%) blur(${params.blur}px) invert(${inv}%)`;
   ctx.drawImage(sourceCanvas, 0, 0);
   ctx.restore();
 }

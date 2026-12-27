@@ -87,6 +87,62 @@ export class LayerManager {
     return true;
   }
 
+  duplicateActiveLayer(): void {
+    const src = this.getActiveLayer();
+    const tiles = new Map<string, HTMLCanvasElement>();
+    for (const [key, tile] of src.tiles.entries()) {
+      const copy = this.createTileCanvas();
+      copy.getContext('2d')?.drawImage(tile, 0, 0);
+      tiles.set(key, copy);
+    }
+    const item: LayerItem = {
+      id: `layer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `${src.name} Copy`,
+      visible: src.visible,
+      opacity: src.opacity,
+      blendMode: src.blendMode,
+      tiles
+    };
+    this.layers.splice(this.activeIndex + 1, 0, item);
+    this.activeIndex++;
+  }
+
+  mergeDownActiveLayer(): boolean {
+    if (this.activeIndex <= 0) return false;
+    const top = this.layers[this.activeIndex];
+    const bottom = this.layers[this.activeIndex - 1];
+    const patches: TilePatch[] = [];
+
+    for (const [key, topTile] of top.tiles.entries()) {
+      const { tx, ty } = parseTileKey(key);
+      const existing = bottom.tiles.get(key);
+      const before = existing
+        ? existing.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, this.tilePx, this.tilePx) ?? null
+        : null;
+      const bTile = this.getOrCreateTile(bottom, tx, ty);
+      const bCtx = bTile.getContext('2d', { willReadFrequently: true });
+      if (!bCtx) continue;
+      bCtx.save();
+      bCtx.globalAlpha = top.opacity;
+      bCtx.globalCompositeOperation = top.blendMode;
+      bCtx.drawImage(topTile, 0, 0);
+      bCtx.restore();
+      const after = bCtx.getImageData(0, 0, this.tilePx, this.tilePx);
+      patches.push({ key, before, after });
+    }
+
+    this.layers.splice(this.activeIndex, 1);
+    this.activeIndex--;
+    this.pushPatches(patches, this.activeIndex);
+    return true;
+  }
+
+  getTotalTileCount(): number {
+    let total = 0;
+    for (const l of this.layers) total += l.tiles.size;
+    return total;
+  }
+
   getActiveLayer(): LayerItem {
     return this.layers[this.activeIndex];
   }

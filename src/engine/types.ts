@@ -4,6 +4,8 @@ export type BrushId =
   | 'sumie'
   | 'acrylic'
   | 'grit'
+  | 'charcoal'
+  | 'watercolour'
   | 'marker'
   | 'monoline'
   | 'flower'
