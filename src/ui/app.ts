@@ -64,6 +64,7 @@ import {
 } from '../engine/deviceTransfer';
 import { renderProcraftBrushPreview } from '../engine/brushPreview';
 import {
+  ALL_BRUSH_PRESETS,
   BRUSH_PRESETS,
   PROCRAFT_SETS,
   ZEN_FLOWERS,
@@ -190,7 +191,16 @@ export class SketchApp {
     offsetX: 0,
     offsetY: 0,
     showCrosshair: true,
-    stabilization: 0.22,
+    stabilization: (() => {
+      try {
+        const s = localStorage.getItem('sketch_stabilization');
+        if (s !== null) {
+          const n = Number(s);
+          if (Number.isFinite(n)) return Math.max(0, Math.min(1, n));
+        }
+      } catch {}
+      return 0.55;
+    })(),
     pressureMode: 'auto',
     autoHideUi: true
   };
@@ -963,7 +973,7 @@ export class SketchApp {
 
     const pos = this.clientToCanvas(e.clientX, e.clientY, e.pointerType);
     const snap = snapPointToRuler(pos.x, pos.y, this.rulerState, this.transform.scale);
-    const filtered = snap.snapped ? { x: snap.x, y: snap.y } : this.filter2D.filter(pos.x, pos.y, e.timeStamp);
+    const filtered = snap.snapped ? { x: snap.x, y: snap.y } : this.filter2D.filter(pos.x, pos.y, e.timeStamp, this.transform.scale);
     if (snap.readout) this.setRulerReadout(snap.readout);
     this.rawStroke.push({
       x: filtered.x,
@@ -991,7 +1001,7 @@ export class SketchApp {
     for (const sub of events) {
       const pos = this.clientToCanvas(sub.clientX, sub.clientY, sub.pointerType);
       const snap = snapPointToRuler(pos.x, pos.y, this.rulerState, this.transform.scale);
-      const filtered = snap.snapped ? { x: snap.x, y: snap.y } : this.filter2D.filter(pos.x, pos.y, sub.timeStamp);
+      const filtered = snap.snapped ? { x: snap.x, y: snap.y } : this.filter2D.filter(pos.x, pos.y, sub.timeStamp, this.transform.scale);
       if (snap.readout) this.setRulerReadout(snap.readout);
       this.rawStroke.push({
         x: filtered.x,
@@ -1252,12 +1262,21 @@ export class SketchApp {
         );
       }
     }
-    // 2026 Tactile Contact Nib Ring under active stylus/finger tip
+    // 2026 Tactile Contact Nib Ring + Pulled-String Tether under active stylus/finger tip
     if (this.rawStroke.length > 0) {
       const tip = this.rawStroke[this.rawStroke.length - 1];
       const liveP = tip.pointerType === 'pen' ? Math.max(0.15, tip.pressure) : 0.65;
       const nibR = Math.max(2, preset.size * 0.5 * (0.45 + liveP * 0.55));
       this.previewCtx.save();
+      const strOv = this.filter2D.getStringOverlay();
+      if (strOv) {
+        this.previewCtx.beginPath();
+        this.previewCtx.moveTo(strOv.nibX, strOv.nibY);
+        this.previewCtx.lineTo(strOv.tipX, strOv.tipY);
+        this.previewCtx.lineWidth = Math.max(1 / this.transform.scale, 1.2 / this.transform.scale);
+        this.previewCtx.strokeStyle = 'rgba(0, 118, 253, 0.72)';
+        this.previewCtx.stroke();
+      }
       this.previewCtx.beginPath();
       this.previewCtx.arc(tip.x, tip.y, nibR, 0, Math.PI * 2);
       this.previewCtx.lineWidth = Math.max(1 / this.transform.scale, 1.1 / this.transform.scale);
@@ -1393,7 +1412,7 @@ export class SketchApp {
     this.sheetPanelEl.innerHTML = `
       <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Brush Library (405 Kuas • 38 Set)</h3>
+        <h3 class="sheet-title">Brush Library (${Object.keys(ALL_BRUSH_PRESETS).length} Kuas • ${PROCRAFT_SETS.length + 1} Set)</h3>
         <button class="pc-round-btn" id="close-sheet">✓</button>
       </div>
       <input type="text" id="brush-search" value="${this.brushSearchQuery}" placeholder="Cari kuas (mis. Pangolin, Soft, Ink, Charcoal)..." style="width:100%;padding:8px 12px;border-radius:12px;border:none;background:var(--pc-field);color:var(--pc-title);font-size:13px;margin-bottom:10px" />
@@ -1409,6 +1428,7 @@ export class SketchApp {
           <canvas id="studio-pad" width="420" height="110" style="width:100%;height:96px;border-radius:12px;background:#161616;touch-action:none"></canvas>
         </div>
         <div class="setting-row"><span>Thinning (Tebal-Tipis)</span><input type="range" id="st-thin" min="0" max="1" step="0.05" value="${this.customThinning}" /></div>
+        <div class="setting-row"><span>Stabilization (Bobot / Anti-Goyang)</span><input type="range" id="st-stab" min="0" max="1" step="0.05" value="${this.thumbSettings.stabilization}" /></div>
         <div class="setting-row"><span>Streamline (Kehalusan)</span><input type="range" id="st-stream" min="0" max="0.9" step="0.05" value="${this.customStreamline}" /></div>
         <div class="setting-row"><span>Taper (Ujung Runcing)</span><input type="range" id="st-taper" min="0" max="40" step="2" value="${this.customTaper}" /></div>
       </div>
@@ -1507,6 +1527,13 @@ export class SketchApp {
     });
     (this.getEl('st-thin') as HTMLInputElement).addEventListener('input', (e) => {
       this.customThinning = Number((e.target as HTMLInputElement).value);
+    });
+    (this.getEl('st-stab') as HTMLInputElement).addEventListener('input', (e) => {
+      this.thumbSettings.stabilization = Number((e.target as HTMLInputElement).value);
+      this.filter2D.setStabilization(this.thumbSettings.stabilization);
+      try {
+        localStorage.setItem('sketch_stabilization', String(this.thumbSettings.stabilization));
+      } catch {}
     });
     (this.getEl('st-stream') as HTMLInputElement).addEventListener('input', (e) => {
       this.customStreamline = Number((e.target as HTMLInputElement).value);
@@ -2447,6 +2474,9 @@ export class SketchApp {
       (this.getEl('rng-stab') as HTMLInputElement).addEventListener('input', (e) => {
         this.thumbSettings.stabilization = Number((e.target as HTMLInputElement).value);
         this.filter2D.setStabilization(this.thumbSettings.stabilization);
+        try {
+          localStorage.setItem('sketch_stabilization', String(this.thumbSettings.stabilization));
+        } catch {}
       });
       (this.getEl('chk-zen-music') as HTMLInputElement).addEventListener('change', (e) => {
         this.zenMusicEnabled = (e.target as HTMLInputElement).checked;

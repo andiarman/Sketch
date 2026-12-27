@@ -84,17 +84,25 @@ export class OneEuroFilter {
 export class PointFilter2D {
   private fx: OneEuroFilter;
   private fy: OneEuroFilter;
+  private level01 = 0.55;
+  private hasNib = false;
+  private nibX = 0;
+  private nibY = 0;
+  private rawTipX = 0;
+  private rawTipY = 0;
 
   constructor(minCutoff = 1.4, beta = 0.04) {
     this.fx = new OneEuroFilter(minCutoff, beta);
     this.fy = new OneEuroFilter(minCutoff, beta);
+    this.setStabilization(0.55);
   }
 
   setStabilization(level01: number): void {
+    this.level01 = Math.max(0, Math.min(1, level01));
     const w = getWasmCore();
-    if (w) w.one_euro_set_stabilization(level01);
-    const minCutoff = 3.5 - level01 * 2.9;
-    const beta = 0.06 - level01 * 0.035;
+    if (w) w.one_euro_set_stabilization(this.level01);
+    const minCutoff = 3.2 - this.level01 * 2.65;
+    const beta = 0.055 - this.level01 * 0.043;
     this.fx.setParams(minCutoff, beta);
     this.fy.setParams(minCutoff, beta);
   }
@@ -104,19 +112,67 @@ export class PointFilter2D {
     if (w) w.one_euro_reset();
     this.fx.reset();
     this.fy.reset();
+    this.hasNib = false;
   }
 
-  filter(x: number, y: number, timeStampMs: number): { x: number; y: number } {
+  getStringOverlay(): { nibX: number; nibY: number; tipX: number; tipY: number; active: boolean } | null {
+    if (!this.hasNib || this.level01 < 0.35) return null;
+    const dist = Math.hypot(this.rawTipX - this.nibX, this.rawTipY - this.nibY);
+    if (dist < 1.5) return null;
+    return { nibX: this.nibX, nibY: this.nibY, tipX: this.rawTipX, tipY: this.rawTipY, active: true };
+  }
+
+  filter(x: number, y: number, timeStampMs: number, viewScale = 1): { x: number; y: number } {
+    this.rawTipX = x;
+    this.rawTipY = y;
+    let sx = x;
+    let sy = y;
     const w = getWasmCore();
     if (w) {
       const outPtr = w.alloc_float_buf(2);
       w.one_euro_filter(x, y, timeStampMs, outPtr);
       const view = new Float32Array(w.memory.buffer, outPtr, 2);
-      return { x: view[0], y: view[1] };
+      sx = view[0];
+      sy = view[1];
+    } else {
+      sx = this.fx.filter(x, timeStampMs);
+      sy = this.fy.filter(y, timeStampMs);
     }
-    return {
-      x: this.fx.filter(x, timeStampMs),
-      y: this.fy.filter(y, timeStampMs)
-    };
+
+    if (!this.hasNib) {
+      this.hasNib = true;
+      this.nibX = sx;
+      this.nibY = sy;
+      return { x: sx, y: sy };
+    }
+
+    // 2026 Weighted Stabilization: Pulled-String (Lazy Mouse) + Critically Damped Mass
+    if (this.level01 > 0.05) {
+      const lazyRadius =
+        this.level01 > 0.3 ? ((this.level01 - 0.3) * 18) / Math.max(0.2, viewScale) : 0;
+      const dx = sx - this.nibX;
+      const dy = sy - this.nibY;
+      const dist = Math.hypot(dx, dy);
+
+      let targetX = sx;
+      let targetY = sy;
+      if (lazyRadius > 0.2) {
+        if (dist <= lazyRadius) {
+          return { x: this.nibX, y: this.nibY };
+        }
+        const pull = (dist - lazyRadius) / dist;
+        targetX = this.nibX + dx * pull;
+        targetY = this.nibY + dy * pull;
+      }
+      // Weighted inertia: higher stabilization = heavier, steadier pen drag
+      const massAlpha = Math.max(0.18, 1 - this.level01 * 0.72);
+      this.nibX += (targetX - this.nibX) * massAlpha;
+      this.nibY += (targetY - this.nibY) * massAlpha;
+      return { x: this.nibX, y: this.nibY };
+    }
+
+    this.nibX = sx;
+    this.nibY = sy;
+    return { x: sx, y: sy };
   }
 }
