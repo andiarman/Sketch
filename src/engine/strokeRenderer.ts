@@ -1,8 +1,10 @@
 import { getStroke } from 'perfect-freehand';
 import {
   PROCEDURAL_FLOWERS,
+  applyImpastoReliefToBuffer,
   applyInkBleedToBuffer,
   applyPencilGraphiteToothToBuffer,
+  applyWatercolorCapillaryToBuffer,
   applyWorldGrainToBuffer,
   drawProceduralFlower,
   getBrushStampSprite,
@@ -689,9 +691,12 @@ function renderStampStroke(
   const bw = Math.max(4, Math.ceil(maxX - minX + pad * 2));
   const bh = Math.max(4, Math.ceil(maxY - minY + pad * 2));
 
-  // Gunakan offscreen stroke buffer untuk Marker, Watercolor, atau kuas ber-World Grain
+  // Gunakan offscreen stroke buffer untuk Marker, Watercolor, Oil/Gouache (Impasto), atau kuas ber-World Grain
   const useOffscreenBuffer =
-    (engine === 'marker' || engine === 'watercolor' || grainDepth > 0.05) &&
+    (engine === 'marker' ||
+      engine === 'watercolor' ||
+      grainDepth > 0.05 ||
+      (isLast && renderScale >= 0.5 && (engine === 'oil' || engine === 'gouache'))) &&
     bw <= 2048 &&
     bh <= 2048;
   const buf = useOffscreenBuffer ? getStrokeBuffer(bw, bh) : null;
@@ -832,9 +837,19 @@ function renderStampStroke(
         const underAlpha = Math.min(1, res[3]);
         if (underAlpha > 0.05) {
           const mix = wetMix * underAlpha;
-          carryR = carryR * (1 - mix) + res[0] * mix;
-          carryG = carryG * (1 - mix) + res[1] * mix;
-          carryB = carryB * (1 - mix) + res[2] * mix;
+          // 2026 Kubelka-Munk Subtractive Pigment Mixing (natural greens from yellow+blue)
+          const kmMix = (c1: number, c2: number): number => {
+            const r1 = Math.max(0.02, Math.min(0.98, c1 / 255));
+            const r2 = Math.max(0.02, Math.min(0.98, c2 / 255));
+            const ks1 = ((1 - r1) * (1 - r1)) / (2 * r1);
+            const ks2 = ((1 - r2) * (1 - r2)) / (2 * r2);
+            const ks = ks1 * (1 - mix) + ks2 * mix;
+            const rOut = 1 + ks - Math.sqrt(ks * ks + 2 * ks);
+            return Math.max(0, Math.min(255, rOut * 255));
+          };
+          carryR = kmMix(carryR, res[0]);
+          carryG = kmMix(carryG, res[1]);
+          carryB = kmMix(carryB, res[2]);
         }
       }
       dabColor = rgbToHex(carryR, carryG, carryB);
@@ -940,6 +955,11 @@ function renderStampStroke(
         applyPencilGraphiteToothToBuffer(buf.ctx, bx, by, grainDepth, avgP);
       } else if (grainDepth > 0.05) {
         applyWorldGrainToBuffer(buf.ctx, bx, by, grainDepth);
+      }
+      if (engine === 'watercolor') {
+        applyWatercolorCapillaryToBuffer(buf.ctx, 0.72);
+      } else if (engine === 'oil' || engine === 'gouache') {
+        applyImpastoReliefToBuffer(buf.ctx, engine === 'oil' ? 0.68 : 0.45);
       }
     }
     ctx.save();

@@ -81,6 +81,18 @@ interface SketchWasmExports {
     minDistSq: number,
     outIdxPtr: number
   ): number;
+  apply_watercolor_capillary_rgba(
+    ptr: number,
+    width: number,
+    height: number,
+    strength01: number
+  ): void;
+  apply_impasto_relief_rgba(
+    ptr: number,
+    width: number,
+    height: number,
+    strength01: number
+  ): void;
 }
 
 let wasm: SketchWasmExports | null = null;
@@ -90,7 +102,7 @@ export function initWasmCore(): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
     try {
-      const resp = await fetch('./sketch_core.wasm?v=67', { cache: 'no-cache' });
+      const resp = await fetch('./sketch_core.wasm?v=68', { cache: 'no-cache' });
       if (!resp.ok) return;
       const bytes = await resp.arrayBuffer();
       const { instance } = await WebAssembly.instantiate(bytes, {});

@@ -808,3 +808,102 @@ pub extern "C" fn decimate_stroke_lod_wasm(
     out[kept] = (count - 1) as u32;
     kept + 1
 }
+
+// ============================================================================
+// 6. 2026 Physical Media Engine: Watercolor Capillary Edge & Oil Impasto Relief
+// ============================================================================
+
+/// Simulates Watercolor Capillary Edge Darkening (pigment pinning at drying boundary).
+#[no_mangle]
+pub extern "C" fn apply_watercolor_capillary_rgba(
+    ptr: *mut u8,
+    width: i32,
+    height: i32,
+    strength01: f32,
+) {
+    if width <= 2 || height <= 2 || strength01 <= 0.01 {
+        return;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let buf = unsafe { slice::from_raw_parts_mut(ptr, w * h * 4) };
+    let s = strength01.clamp(0.0, 1.0);
+
+    for y in 1..(h - 1) {
+        let row = y * w;
+        for x in 1..(w - 1) {
+            let idx = (row + x) * 4;
+            let a = buf[idx + 3] as f32;
+            if a < 6.0 {
+                continue;
+            }
+            let al = buf[(row + x - 1) * 4 + 3] as f32;
+            let ar = buf[(row + x + 1) * 4 + 3] as f32;
+            let au = buf[((y - 1) * w + x) * 4 + 3] as f32;
+            let ad = buf[((y + 1) * w + x) * 4 + 3] as f32;
+            let avg_n = (al + ar + au + ad) * 0.25;
+            // Peak at outer wet rim where alpha transitions toward 0
+            let rim = ((a - avg_n).abs() / 90.0).clamp(0.0, 1.0);
+            if rim > 0.04 {
+                let dark = 1.0 - rim * s * 0.24;
+                buf[idx] = ((buf[idx] as f32) * dark).clamp(0.0, 255.0) as u8;
+                buf[idx + 1] = ((buf[idx + 1] as f32) * dark).clamp(0.0, 255.0) as u8;
+                buf[idx + 2] = ((buf[idx + 2] as f32) * dark).clamp(0.0, 255.0) as u8;
+                buf[idx + 3] = (a * (1.0 + rim * s * 0.28)).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// Simulates 3D Oil/Gouache Impasto Relief via Sobel Heightmap Normals & Studio Light.
+#[no_mangle]
+pub extern "C" fn apply_impasto_relief_rgba(
+    ptr: *mut u8,
+    width: i32,
+    height: i32,
+    strength01: f32,
+) {
+    if width <= 2 || height <= 2 || strength01 <= 0.01 {
+        return;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let buf = unsafe { slice::from_raw_parts_mut(ptr, w * h * 4) };
+    let s = strength01.clamp(0.0, 1.0);
+
+    // Normalized studio key light from top-left (-0.55, -0.65, 0.52)
+    let lx = -0.55f32;
+    let ly = -0.65f32;
+    let lz = 0.52f32;
+
+    for y in 1..(h - 1) {
+        let row = y * w;
+        for x in 1..(w - 1) {
+            let idx = (row + x) * 4;
+            let a = buf[idx + 3] as f32;
+            if a < 18.0 {
+                continue;
+            }
+            let hl = buf[(row + x - 1) * 4 + 3] as f32 / 255.0;
+            let hr = buf[(row + x + 1) * 4 + 3] as f32 / 255.0;
+            let hu = buf[((y - 1) * w + x) * 4 + 3] as f32 / 255.0;
+            let hd = buf[((y + 1) * w + x) * 4 + 3] as f32 / 255.0;
+
+            let dx = (hr - hl) * 2.4 * s;
+            let dy = (hd - hu) * 2.4 * s;
+            if dx.abs() + dy.abs() < 0.02 {
+                continue;
+            }
+            let inv_len = 1.0 / (dx * dx + dy * dy + 1.0).sqrt();
+            let nx = -dx * inv_len;
+            let ny = -dy * inv_len;
+            let nz = inv_len;
+            let ndotl = (nx * lx + ny * ly + nz * lz) - lz;
+            let shade = (ndotl * 42.0 * s).clamp(-26.0, 28.0);
+
+            buf[idx] = ((buf[idx] as f32) + shade).clamp(0.0, 255.0) as u8;
+            buf[idx + 1] = ((buf[idx + 1] as f32) + shade).clamp(0.0, 255.0) as u8;
+            buf[idx + 2] = ((buf[idx + 2] as f32) + shade).clamp(0.0, 255.0) as u8;
+        }
+    }
+}

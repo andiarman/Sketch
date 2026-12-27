@@ -167,6 +167,50 @@ export function applyInkBleedToBuffer(
 }
 
 /**
+ * Menerapkan Watercolor Capillary Edge Darkening (cincin pigmen tepi) via Rust WASM.
+ */
+export function applyWatercolorCapillaryToBuffer(
+  ctx: CanvasRenderingContext2D,
+  strength01: number
+): void {
+  if (strength01 <= 0.01) return;
+  const wasm = getWasmCore();
+  if (!wasm || typeof wasm.apply_watercolor_capillary_rgba !== 'function') return;
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  if (w <= 2 || h <= 2) return;
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const ptr = wasm.alloc_pixel_buf(imgData.data.length);
+  new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length).set(imgData.data);
+  wasm.apply_watercolor_capillary_rgba(ptr, w, h, strength01);
+  imgData.data.set(new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length));
+  ctx.putImageData(imgData, 0, 0);
+}
+
+/**
+ * Menerapkan Oil/Gouache 3D Impasto Relief (Sobel normal lighting) via Rust WASM.
+ */
+export function applyImpastoReliefToBuffer(
+  ctx: CanvasRenderingContext2D,
+  strength01: number
+): void {
+  if (strength01 <= 0.01) return;
+  const wasm = getWasmCore();
+  if (!wasm || typeof wasm.apply_impasto_relief_rgba !== 'function') return;
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  if (w <= 2 || h <= 2) return;
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const ptr = wasm.alloc_pixel_buf(imgData.data.length);
+  new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length).set(imgData.data);
+  wasm.apply_impasto_relief_rgba(ptr, w, h, strength01);
+  imgData.data.set(new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length));
+  ctx.putImageData(imgData, 0, 0);
+}
+
+/**
  * Menghasilkan offscreen stamp sprite 256x256 bertinta `color` untuk 16+ tipe kuas & shape.
  */
 export function getBrushStampSprite(
