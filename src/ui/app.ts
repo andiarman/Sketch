@@ -3928,20 +3928,20 @@ export class SketchApp {
     const rooms: OpenRoomListing[] = await fetchOpenCollabRooms();
     if (!document.body.contains(sec)) return;
     if (rooms.length === 0) {
-      sec.innerHTML = `<div style="font-size:12px;color:var(--pc-gallery-size);padding:4px 0">Belum ada ruang artboard bersama yang sedang terbuka online saat ini.</div>`;
+      sec.innerHTML = `<div style="font-size:12px;color:var(--pc-gallery-size);padding:4px 0">Belum ada ruang artboard bersama yang sedang aktif saat ini.</div>`;
       return;
     }
     sec.innerHTML = `
-      <div style="font-size:12px;font-weight:700;color:var(--pc-gallery-title)">Sedang Terbuka &amp; Aktif (${rooms.length})</div>
+      <div style="font-size:12px;font-weight:700;color:var(--pc-gallery-title)">Artboard Bersama Sedang Aktif (${rooms.length})</div>
       ${rooms
         .map(
           (r) => `
         <div class="open-room-card">
           <div style="min-width:0">
             <div style="font-size:13px;font-weight:700;color:var(--pc-gallery-title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.title}</div>
-            <div style="font-size:11px;color:var(--pc-gallery-name)">${pcSvg('users', 11)} ${r.activeCount}/${r.maxCollaborators} sedang memakai • ${r.canvasMode} ${r.hasPassword ? `• ${pcSvg('lock', 10)} Terkunci` : '• Terbuka'}</div>
+            <div style="font-size:11px;color:var(--pc-gallery-name)">${pcSvg('users', 11)} ${r.activeCount}/${r.maxCollaborators} aktif • ${r.canvasMode} • ${r.hasPassword ? `${pcSvg('lock', 10)} Terkunci` : 'Terbuka'}</div>
           </div>
-          <button class="pc-action-btn" data-quick-join="${r.roomCode}">Gabung</button>
+          <button class="pc-action-btn" data-quick-join="${r.roomCode}" data-has-pw="${r.hasPassword ? '1' : '0'}">${r.hasPassword ? 'Buka' : 'Masuk'}</button>
         </div>`
         )
         .join('')}
@@ -3949,7 +3949,12 @@ export class SketchApp {
     sec.querySelectorAll<HTMLButtonElement>('[data-quick-join]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const code = btn.dataset.quickJoin!;
-        this.openJoinCollabModal(code);
+        const hasPw = btn.dataset.hasPw === '1';
+        if (!hasPw) {
+          this.joinCollabRoomDirect(code);
+        } else {
+          this.openJoinCollabModal(code, true);
+        }
       });
     });
   }
@@ -4068,7 +4073,116 @@ export class SketchApp {
     });
   }
 
-  private openJoinCollabModal(prefillCode = ''): void {
+  private joinCollabRoomDirect(code: string): void {
+    this.showToast(`Masuk ke artboard terbuka ${code}...`);
+    this.connectToCollabRoom(code, async () => {
+      const pw = window.prompt('Ruang ini dikunci password. Masukkan password:');
+      return pw;
+    });
+  }
+
+  private connectToCollabRoom(
+    code: string,
+    askPassword: () => Promise<string | null>,
+    onDone?: () => void,
+    onStatusMsg?: (msg: string) => void
+  ): void {
+    this.stopCollabSession();
+    const session = new CollabSession({
+      ...this.createCollabCallbacks(),
+      onWelcome: async (snapshot: CollabSnapshot, myQuota: number, peers: CollabPeerInfo[]) => {
+        this.stopAnimationPlayback();
+        this.currentProjectId = `collab-${code}-${Date.now()}`;
+        this.currentProjectTitle = snapshot.title || `Bersama ${code}`;
+        this.collabMeta = {
+          isShared: true,
+          role: 'guest',
+          roomCode: code,
+          hasPassword: false,
+          maxLayersPerGuest: myQuota,
+          maxCollaborators: MAX_SAFE_COLLABORATORS
+        };
+        this.collabPeers = peers;
+        this.layers = new LayerManager(this.logicalW, this.logicalH);
+        this.layers.canvasMode = snapshot.canvasMode;
+        this.layers.canvasWidth = snapshot.canvasWidth;
+        this.layers.canvasHeight = snapshot.canvasHeight;
+        this.layers.backgroundColor = snapshot.backgroundColor || '#ffffff';
+        this.animationFps = snapshot.fps || 8;
+        this.recordedStrokes = [];
+
+        if (snapshot.canvasMode === 'sketch3d') {
+          onDone?.();
+          this.galleryScreenEl.classList.remove('open');
+          void this.persistNow();
+          this.openSketch3DWorkspace(true);
+          this.updateCollabHud();
+          return;
+        }
+
+        while (this.layers.layers.length < snapshot.layers.length) {
+          this.layers.addLayer();
+        }
+        for (let i = 0; i < snapshot.layers.length; i++) {
+          const sl = snapshot.layers[i];
+          const target = this.layers.layers[i];
+          target.name = sl.name;
+          target.ownerId = sl.ownerId;
+          target.ownerName = sl.ownerName;
+          target.opacity = sl.opacity;
+          target.visible = sl.visible;
+          if (sl.dataUrl) {
+            const img = new Image();
+            await new Promise<void>((res) => {
+              img.onload = () => res();
+              img.onerror = () => res();
+              img.src = sl.dataUrl!;
+            });
+            const tile = this.layers.createTileCanvas();
+            tile.getContext('2d')?.drawImage(img, 0, 0);
+            target.tiles.set('0,0', tile);
+          }
+        }
+        const myLayerName = `${session.myName} L1`;
+        this.layers.addLayer(myLayerName);
+        const myLayer = this.layers.layers[this.layers.activeIndex];
+        if (myLayer) {
+          myLayer.ownerId = session.myId;
+          myLayer.ownerName = session.myName;
+        }
+        session.myLayersUsed = 1;
+        session.sendEvent({
+          type: 'layer-add',
+          name: myLayerName,
+          ownerId: session.myId,
+          ownerName: session.myName
+        });
+
+        if (snapshot.canvasMode !== 'infinity' && snapshot.canvasWidth > 0 && snapshot.canvasHeight > 0) {
+          this.transform = this.fitArtboardTransform(snapshot.canvasWidth, snapshot.canvasHeight);
+        } else {
+          this.transform = { scale: 1, tx: 0, ty: 0 };
+        }
+        onDone?.();
+        this.galleryScreenEl.classList.remove('open');
+        this.applyStageTransform();
+        this.compositeAll();
+        this.updateTopBarState();
+        this.renderAnimTimelineBar();
+        this.updateCollabHud();
+        void this.persistNow();
+        this.showToast(`Berhasil gabung ruang ${code} (Batas: ${myQuota} layer)`);
+      },
+      onError: (msg: string) => {
+        onStatusMsg?.(msg);
+        this.showToast(msg);
+      }
+    });
+    this.collabSession = session;
+    session.joinRoom(code, askPassword);
+  }
+
+  private openJoinCollabModal(prefillCode = '', needPwHint = false): void {
     const modal = document.getElementById('xfer-modal') as HTMLElement;
     if (!modal) return;
     modal.innerHTML = `
@@ -4084,7 +4198,7 @@ export class SketchApp {
           <label class="nc-label">Kode Ruang (6 karakter)</label>
           <input type="text" id="jc-code" maxlength="6" value="${prefillCode}" placeholder="MISAL: A7K9P2" class="nc-input" style="text-transform:uppercase;letter-spacing:2px;font-weight:700" />
         </div>
-        <div id="jc-pw-wrap" style="display:none">
+        <div id="jc-pw-wrap" style="display:${needPwHint ? 'block' : 'none'}">
           <label class="nc-label">Password Ruang (Terkunci)</label>
           <input type="password" id="jc-pw" placeholder="Masukkan password..." class="nc-input" />
         </div>
@@ -4101,7 +4215,16 @@ export class SketchApp {
     };
     document.getElementById('jc-close')?.addEventListener('click', close);
 
+    let pendingPwResolve: ((pw: string | null) => void) | null = null;
     document.getElementById('jc-connect')?.addEventListener('click', () => {
+      const pwInput = document.getElementById('jc-pw') as HTMLInputElement;
+      if (pendingPwResolve) {
+        const res = pendingPwResolve;
+        pendingPwResolve = null;
+        res(pwInput?.value || '');
+        return;
+      }
+
       const code = normalizeTransferCode((document.getElementById('jc-code') as HTMLInputElement).value);
       if (code.length < 6) {
         this.showToast('Masukkan 6 karakter kode ruang');
@@ -4110,117 +4233,23 @@ export class SketchApp {
       const statusEl = document.getElementById('jc-status')!;
       statusEl.textContent = `Menghubungkan ke ${code}...`;
 
-      this.stopCollabSession();
-      const callbacks = {
-        ...this.createCollabCallbacks(),
-        onWelcome: async (snapshot: CollabSnapshot, myQuota: number, peers: CollabPeerInfo[]) => {
-          this.stopAnimationPlayback();
-          this.currentProjectId = `collab-${code}-${Date.now()}`;
-          this.currentProjectTitle = snapshot.title || `Bersama ${code}`;
-          this.collabMeta = {
-            isShared: true,
-            role: 'guest',
-            roomCode: code,
-            hasPassword: Boolean((document.getElementById('jc-pw') as HTMLInputElement)?.value),
-            maxLayersPerGuest: myQuota,
-            maxCollaborators: MAX_SAFE_COLLABORATORS
-          };
-          this.collabPeers = peers;
-          this.layers = new LayerManager(this.logicalW, this.logicalH);
-          this.layers.canvasMode = snapshot.canvasMode;
-          this.layers.canvasWidth = snapshot.canvasWidth;
-          this.layers.canvasHeight = snapshot.canvasHeight;
-          this.layers.backgroundColor = snapshot.backgroundColor || '#ffffff';
-          this.animationFps = snapshot.fps || 8;
-          this.recordedStrokes = [];
-
-          if (snapshot.canvasMode === 'sketch3d') {
-            close();
-            this.galleryScreenEl.classList.remove('open');
-            void this.persistNow();
-            this.openSketch3DWorkspace(true);
-            this.updateCollabHud();
-            return;
-          }
-
-          while (this.layers.layers.length < snapshot.layers.length) {
-            this.layers.addLayer();
-          }
-          for (let i = 0; i < snapshot.layers.length; i++) {
-            const sl = snapshot.layers[i];
-            const target = this.layers.layers[i];
-            target.name = sl.name;
-            target.ownerId = sl.ownerId;
-            target.ownerName = sl.ownerName;
-            target.opacity = sl.opacity;
-            target.visible = sl.visible;
-            if (sl.dataUrl) {
-              const img = new Image();
-              await new Promise<void>((res) => {
-                img.onload = () => res();
-                img.onerror = () => res();
-                img.src = sl.dataUrl!;
-              });
-              const tile = this.layers.createTileCanvas();
-              tile.getContext('2d')?.drawImage(img, 0, 0);
-              target.tiles.set('0,0', tile);
-            }
-          }
-          // Create Guest's own starter layer so they only draw on their own layer
-          const myLayerName = `${session.myName} L1`;
-          this.layers.addLayer(myLayerName);
-          const myLayer = this.layers.layers[this.layers.activeIndex];
-          if (myLayer) {
-            myLayer.ownerId = session.myId;
-            myLayer.ownerName = session.myName;
-          }
-          session.myLayersUsed = 1;
-          session.sendEvent({
-            type: 'layer-add',
-            name: myLayerName,
-            ownerId: session.myId,
-            ownerName: session.myName
-          });
-          if (snapshot.canvasMode !== 'infinity' && snapshot.canvasWidth > 0 && snapshot.canvasHeight > 0) {
-            this.transform = this.fitArtboardTransform(snapshot.canvasWidth, snapshot.canvasHeight);
-          } else {
-            this.transform = { scale: 1, tx: 0, ty: 0 };
-          }
-          close();
-          this.galleryScreenEl.classList.remove('open');
-          this.applyStageTransform();
-          this.compositeAll();
-          this.updateTopBarState();
-          this.renderAnimTimelineBar();
-          this.updateCollabHud();
-          void this.persistNow();
-          this.showToast(`Berhasil gabung ruang ${code} (Batas: ${myQuota} layer)`);
-        },
-        onError: (msg: string) => {
-          statusEl.textContent = msg;
-          this.showToast(msg);
-        }
-      };
-
-      const session = new CollabSession(callbacks);
-      this.collabSession = session;
-      session.joinRoom(code, async () => {
-        const pwWrap = document.getElementById('jc-pw-wrap');
-        const pwInput = document.getElementById('jc-pw') as HTMLInputElement;
-        if (pwWrap && pwWrap.style.display === 'none') {
-          pwWrap.style.display = 'block';
-          statusEl.textContent = 'Ruang terkunci. Masukkan password lalu klik Gabung lagi.';
+      this.connectToCollabRoom(
+        code,
+        async () => {
+          const pwWrap = document.getElementById('jc-pw-wrap');
+          const pwVal = pwInput?.value?.trim();
+          if (pwVal) return pwVal;
+          if (pwWrap) pwWrap.style.display = 'block';
+          statusEl.textContent = 'Ruang terkunci. Masukkan password lalu tekan Gabung Sekarang.';
           return await new Promise<string | null>((resolve) => {
-            const btn = document.getElementById('jc-connect');
-            const handler = () => {
-              btn?.removeEventListener('click', handler);
-              resolve(pwInput?.value || '');
-            };
-            btn?.addEventListener('click', handler, { once: true });
+            pendingPwResolve = resolve;
           });
+        },
+        close,
+        (msg) => {
+          statusEl.textContent = msg;
         }
-        return pwInput?.value || '';
-      });
+      );
     });
   }
 

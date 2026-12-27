@@ -479,8 +479,14 @@ function broadcastLobbyRooms(): void {
 }
 
 export function ensureLobbyHostOrAnnounce(listing: OpenRoomListing | null): void {
-  // Always broadcast locally across browser tabs
+  // Always broadcast locally across browser tabs + localStorage cache
   try {
+    if (listing) {
+      const raw = localStorage.getItem('sketch_collab_lobby_cache');
+      const map: Record<string, OpenRoomListing> = raw ? JSON.parse(raw) : {};
+      map[listing.roomCode] = listing;
+      localStorage.setItem('sketch_collab_lobby_cache', JSON.stringify(map));
+    }
     if (typeof BroadcastChannel !== 'undefined') {
       const bc = new BroadcastChannel('sketch-collab-lobby');
       if (listing) bc.postMessage({ type: 'announce', listing });
@@ -541,6 +547,16 @@ export function fetchOpenCollabRooms(timeoutMs = 1600): Promise<OpenRoomListing[
   return new Promise((resolve) => {
     pruneStaleRooms();
     const collected = new Map<string, OpenRoomListing>(lobbyRooms);
+    try {
+      const raw = localStorage.getItem('sketch_collab_lobby_cache');
+      if (raw) {
+        const map = JSON.parse(raw) as Record<string, OpenRoomListing>;
+        const now = Date.now();
+        for (const [k, r] of Object.entries(map)) {
+          if (r && now - r.updatedAt < 45000) collected.set(k, r);
+        }
+      }
+    } catch {}
     if (lobbyHostPeer && lobbyHostPeer.open) {
       resolve(Array.from(collected.values()));
       return;
