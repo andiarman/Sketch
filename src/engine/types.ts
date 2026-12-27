@@ -1,8 +1,21 @@
 export type BrushId = string;
 
+export type BrushEngineKind =
+  | 'ink'
+  | 'pencil'
+  | 'charcoal'
+  | 'pastel'
+  | 'watercolor'
+  | 'oil'
+  | 'gouache'
+  | 'marker'
+  | 'spray'
+  | 'sumie';
+
 export interface BrushPreset {
   id: BrushId;
   name: string;
+  engine?: BrushEngineKind;
   size: number;
   thinning: number;
   taperStart: number;
@@ -16,6 +29,11 @@ export interface BrushPreset {
   jitterSize?: number;
   jitterOpacity?: number;
   flow?: number;
+  spacing?: number;
+  bristles?: number;
+  grainDepth?: number;
+  wetEdges?: boolean;
+  chiselAngle?: number;
   previewSize?: number;
   previewPressureMin?: number;
   previewPressureScale?: number;

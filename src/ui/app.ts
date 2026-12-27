@@ -1164,10 +1164,12 @@ export class SketchApp {
     this.getEl('pad-clear').addEventListener('click', () => {
       padCtx?.clearRect(0, 0, pad.width, pad.height);
     });
+    let padBaseImage: ImageData | null = null;
     pad.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       pad.setPointerCapture(e.pointerId);
       padDrawing = true;
+      padBaseImage = padCtx ? padCtx.getImageData(0, 0, pad.width, pad.height) : null;
       const r = pad.getBoundingClientRect();
       padStroke = [{
         x: ((e.clientX - r.left) / r.width) * pad.width,
@@ -1193,14 +1195,17 @@ export class SketchApp {
           height: sub.height
         });
       }
+      if (padBaseImage) padCtx.putImageData(padBaseImage, 0, 0);
       renderPerfectFreehandStroke(padCtx, padStroke, { ...this.getActivePreset(), isEraser: false }, '#ffffff', this.thumbSettings.pressureMode, false);
     });
     const endPad = (e: PointerEvent) => {
       if (!padDrawing || !padCtx) return;
       e.stopPropagation();
       padDrawing = false;
+      if (padBaseImage) padCtx.putImageData(padBaseImage, 0, 0);
       renderPerfectFreehandStroke(padCtx, padStroke, { ...this.getActivePreset(), isEraser: false }, '#ffffff', this.thumbSettings.pressureMode, true);
       padStroke = [];
+      padBaseImage = null;
     };
     pad.addEventListener('pointerup', endPad);
     pad.addEventListener('pointercancel', endPad);

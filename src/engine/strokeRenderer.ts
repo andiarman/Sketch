@@ -2,22 +2,76 @@ import { getStroke } from 'perfect-freehand';
 import {
   PROCEDURAL_FLOWERS,
   drawProceduralFlower,
+  getBrushStampSprite,
   getProceduralBrushPattern
 } from './proceduralAssets';
 import procraftSetsData from './procraftBrushes.json';
-import type { BrushId, BrushPreset, RawInputPoint, StrokePoint, ThumbSettings } from './types';
+import type {
+  BrushEngineKind,
+  BrushId,
+  BrushPreset,
+  RawInputPoint,
+  StrokePoint,
+  ThumbSettings
+} from './types';
 
 export interface ProcraftBrushSet {
   name: string;
   brushes: BrushPreset[];
 }
 
-export const PROCRAFT_SETS: ProcraftBrushSet[] = procraftSetsData as ProcraftBrushSet[];
+function inferEngineForSet(setName: string, b: BrushPreset): BrushEngineKind {
+  if (b.engine) return b.engine;
+  switch (setName) {
+    case 'Pencils':
+      return 'pencil';
+    case 'Pens':
+      return 'ink';
+    case 'Inks':
+      return (b.flow ?? 1) < 0.85 || b.textureUrl === 'acrylic' ? 'sumie' : 'ink';
+    case 'Markers':
+      return 'marker';
+    case 'Pastels':
+      return 'pastel';
+    case 'Oils':
+      return 'oil';
+    case 'Paints':
+      return b.textureUrl === 'acrylic' ? 'oil' : 'gouache';
+    case 'Gouache':
+      return 'gouache';
+    case 'Watercolors':
+      return 'watercolor';
+    case 'Charcoal':
+      return 'charcoal';
+    case 'Basics':
+      return (b.flow ?? 1) < 0.72 ? 'spray' : 'ink';
+    case 'Lettering':
+      return 'marker';
+    case 'Comics':
+      return (b.scatter ?? 0) > 0.25 ? 'spray' : 'ink';
+    case 'Design':
+      if (b.textureUrl === 'grit') return 'pencil';
+      return (b.scatter ?? 0) > 0.25 ? 'spray' : 'marker';
+    default:
+      return 'ink';
+  }
+}
+
+export const PROCRAFT_SETS: ProcraftBrushSet[] = (procraftSetsData as ProcraftBrushSet[]).map(
+  (set) => ({
+    name: set.name,
+    brushes: set.brushes.map((b) => ({
+      ...b,
+      engine: inferEngineForSet(set.name, b)
+    }))
+  })
+);
 
 export const BRUSH_PRESETS: Record<BrushId, BrushPreset> = {
   inking: {
     id: 'inking',
     name: 'Inking Pena',
+    engine: 'ink',
     size: 11,
     thinning: 0.72,
     taperStart: 10,
@@ -30,18 +84,22 @@ export const BRUSH_PRESETS: Record<BrushId, BrushPreset> = {
   pencil: {
     id: 'pencil',
     name: 'Pensil Sketsa',
-    size: 7,
-    thinning: 0.5,
+    engine: 'pencil',
+    size: 9,
+    thinning: 0.55,
     taperStart: 8,
     taperEnd: 14,
     velocityScale: 2.6,
-    minOpacity: 0.45,
-    maxOpacity: 0.9,
-    streamline: 0.42
+    minOpacity: 0.35,
+    maxOpacity: 0.88,
+    streamline: 0.42,
+    spacing: 0.16,
+    textureUrl: 'grit'
   },
   sumie: {
     id: 'sumie',
     name: 'Kuas Sumi-e',
+    engine: 'sumie',
     size: 20,
     thinning: 0.85,
     taperStart: 16,
@@ -54,70 +112,84 @@ export const BRUSH_PRESETS: Record<BrushId, BrushPreset> = {
   acrylic: {
     id: 'acrylic',
     name: 'Acrylic Dab',
+    engine: 'oil',
     size: 24,
     thinning: 0.55,
     taperStart: 10,
     taperEnd: 16,
     velocityScale: 2.4,
-    minOpacity: 0.7,
+    minOpacity: 0.68,
     maxOpacity: 0.95,
     streamline: 0.48,
+    spacing: 0.18,
     textureUrl: 'acrylic'
   },
   grit: {
     id: 'grit',
     name: 'Acrylic Grit',
+    engine: 'gouache',
     size: 22,
     thinning: 0.45,
     taperStart: 8,
     taperEnd: 14,
     velocityScale: 2.5,
-    minOpacity: 0.6,
-    maxOpacity: 0.92,
+    minOpacity: 0.65,
+    maxOpacity: 0.94,
     streamline: 0.42,
+    spacing: 0.17,
     textureUrl: 'grit'
   },
   charcoal: {
     id: 'charcoal',
     name: 'Charcoal (Arang)',
-    size: 16,
+    engine: 'charcoal',
+    size: 18,
     thinning: 0.55,
     taperStart: 6,
     taperEnd: 12,
     velocityScale: 2.3,
-    minOpacity: 0.5,
-    maxOpacity: 0.85,
+    minOpacity: 0.42,
+    maxOpacity: 0.86,
     streamline: 0.35,
+    spacing: 0.2,
+    scatter: 0.08,
     textureUrl: 'grit'
   },
   watercolour: {
     id: 'watercolour',
     name: 'Watercolour',
-    size: 28,
+    engine: 'watercolor',
+    size: 30,
     thinning: 0.35,
     taperStart: 12,
     taperEnd: 18,
     velocityScale: 2.8,
-    minOpacity: 0.3,
-    maxOpacity: 0.48,
+    minOpacity: 0.22,
+    maxOpacity: 0.42,
     streamline: 0.55,
+    spacing: 0.22,
+    flow: 0.45,
     textureUrl: 'acrylic'
   },
   marker: {
     id: 'marker',
     name: 'Spidol Halus',
-    size: 20,
-    thinning: 0.25,
+    engine: 'marker',
+    size: 22,
+    thinning: 0.2,
     taperStart: 4,
     taperEnd: 6,
     velocityScale: 3.0,
-    minOpacity: 0.88,
-    maxOpacity: 0.96,
-    streamline: 0.5
+    minOpacity: 0.72,
+    maxOpacity: 0.86,
+    streamline: 0.5,
+    spacing: 0.12,
+    chiselAngle: 0.61
   },
   monoline: {
     id: 'monoline',
     name: 'Monoline',
+    engine: 'ink',
     size: 6,
     thinning: 0,
     taperStart: 0,
@@ -143,6 +215,7 @@ export const BRUSH_PRESETS: Record<BrushId, BrushPreset> = {
   eraser: {
     id: 'eraser',
     name: 'Penghapus',
+    engine: 'ink',
     size: 26,
     thinning: 0.2,
     taperStart: 0,
@@ -176,7 +249,7 @@ export function getBrushPreset(id: BrushId): BrushPreset {
 }
 
 export function preloadBrushAssets(): void {
-  // Tekstur & bunga kini prosedural (0 KB asset eksternal)
+  // Tekstur & stamp kini prosedural (0 KB asset eksternal)
 }
 
 /**
@@ -192,7 +265,15 @@ export function renderFlowerStroke(
   let lastPlaced = points[0];
   const minSpacing = Math.max(14, lastPlaced.radius * 1.4);
 
-  drawProceduralFlower(ctx, points[0].x, points[0].y, Math.max(16, points[0].radius * 2.2), 0, points[0].opacity, flowerId);
+  drawProceduralFlower(
+    ctx,
+    points[0].x,
+    points[0].y,
+    Math.max(16, points[0].radius * 2.2),
+    0,
+    points[0].opacity,
+    flowerId
+  );
   for (let i = 1; i < points.length; i++) {
     const p = points[i];
     if (Math.hypot(p.x - lastPlaced.x, p.y - lastPlaced.y) >= minSpacing) {
@@ -210,9 +291,230 @@ export function renderFlowerStroke(
   }
 }
 
+interface NormalizedSample {
+  x: number;
+  y: number;
+  pressure: number;
+  tiltFactor: number;
+  tiltAngle: number;
+}
+
+function normalizeRawPoints(
+  rawPoints: RawInputPoint[],
+  pressureMode: ThumbSettings['pressureMode']
+): NormalizedSample[] {
+  const hasPenPointer = rawPoints.some((p) => p.pointerType === 'pen');
+  const hasStylusPressure =
+    hasPenPointer || rawPoints.some((p) => p.pressure > 0 && Math.abs(p.pressure - 0.5) > 0.01);
+  const hasAreaData = !hasPenPointer && rawPoints.some((p) => p.width > 1.5 || p.height > 1.5);
+  const useArea = pressureMode === 'area' && hasAreaData;
+
+  const out: NormalizedSample[] = [];
+  for (let i = 0; i < rawPoints.length; i++) {
+    const p = rawPoints[i];
+    let pressure = p.pressure;
+    let tiltFactor = 0;
+    let tiltAngle = 0;
+
+    if (hasPenPointer) {
+      const tx = p.tiltX ?? 0;
+      const ty = p.tiltY ?? 0;
+      const tiltDeg = Math.hypot(tx, ty);
+      tiltFactor = Math.min(1, tiltDeg / 65);
+      tiltAngle = Math.atan2(ty, tx);
+      pressure = Math.max(0.04, Math.min(1, p.pressure * (1 + tiltFactor * 0.3)));
+    } else if (useArea) {
+      const area = p.width * p.height;
+      pressure = Math.max(0.08, Math.min(1, (area - 80) / 1400));
+    } else if (!hasStylusPressure) {
+      // Simulasi tekanan dari kecepatan gerak jari/mouse
+      if (i > 0) {
+        const prev = rawPoints[i - 1];
+        const dist = Math.hypot(p.x - prev.x, p.y - prev.y);
+        const dt = Math.max(4, p.timeStamp - prev.timeStamp);
+        const vel = dist / dt;
+        pressure = Math.max(0.18, Math.min(0.96, 0.86 - vel * 0.24));
+      } else {
+        pressure = 0.52;
+      }
+    }
+
+    out.push({ x: p.x, y: p.y, pressure, tiltFactor, tiltAngle });
+  }
+  return out;
+}
+
 /**
- * Menggambar poligon halus dari output `perfect-freehand` ke Canvas 2D
- * dengan tekstur prosedural (jika ada).
+ * Engine Stamp Interpolasi untuk media fisik (Pencil, Charcoal, Pastel, Watercolor, Oil, Gouache, Marker, Spray).
+ */
+function renderStampStroke(
+  ctx: CanvasRenderingContext2D,
+  samples: NormalizedSample[],
+  preset: BrushPreset,
+  color: string,
+  engine: Exclude<BrushEngineKind, 'ink' | 'sumie'>
+): void {
+  if (samples.length === 0) return;
+
+  const sprites = [
+    getBrushStampSprite(engine, color, 0),
+    getBrushStampSprite(engine, color, 1),
+    getBrushStampSprite(engine, color, 2)
+  ];
+
+  const defaultSpacing: Record<Exclude<BrushEngineKind, 'ink' | 'sumie'>, number> = {
+    pencil: 0.16,
+    charcoal: 0.2,
+    pastel: 0.22,
+    watercolor: 0.24,
+    oil: 0.17,
+    gouache: 0.16,
+    marker: 0.11,
+    spray: 0.28
+  };
+
+  const spacingRatio = preset.spacing ?? defaultSpacing[engine];
+  const baseSize = Math.max(2, preset.size);
+  const stepDist = Math.max(1.2, baseSize * spacingRatio);
+  const flow = preset.flow ?? 1;
+  const scatter = preset.scatter ?? 0;
+  const jitterLateral = preset.jitterLateral ?? 0;
+  const jitterSize = preset.jitterSize ?? 0;
+  const jitterOpacity = preset.jitterOpacity ?? 0;
+
+  // Deterministic PRNG dari koordinat awal agar stroke identik saat zoom/pan
+  let seed = Math.abs(Math.round(samples[0].x * 31 + samples[0].y * 17)) + 1337;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Hitung total panjang jalur untuk taper awal/akhir yang halus
+  const cumDist: number[] = [0];
+  for (let i = 1; i < samples.length; i++) {
+    cumDist.push(
+      cumDist[i - 1] + Math.hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y)
+    );
+  }
+  const totalLen = Math.max(1, cumDist[cumDist.length - 1]);
+
+  const placeDab = (
+    x: number,
+    y: number,
+    angle: number,
+    pressure: number,
+    tiltFactor: number,
+    distAlong: number,
+    dabIndex: number
+  ) => {
+    // Taper start/end
+    let taperMul = 1;
+    if (preset.taperStart > 0 && distAlong < preset.taperStart * 2.2) {
+      taperMul *= Math.max(0.15, distAlong / (preset.taperStart * 2.2));
+    }
+    if (preset.taperEnd > 0 && totalLen - distAlong < preset.taperEnd * 2.2) {
+      taperMul *= Math.max(0.15, (totalLen - distAlong) / (preset.taperEnd * 2.2));
+    }
+
+    const thinning = Math.max(0, Math.min(0.95, preset.thinning));
+    const sizeFromPressure = 1 - thinning + thinning * pressure;
+    const sizeJitterMul = 1 + (rand() - 0.5) * jitterSize * 0.7;
+    const tiltWidthMul = 1 + tiltFactor * (engine === 'pencil' || engine === 'charcoal' || engine === 'pastel' ? 0.9 : 0.35);
+
+    const dabSize = Math.max(2, baseSize * sizeFromPressure * taperMul * sizeJitterMul * tiltWidthMul);
+
+    // Scatter & lateral jitter
+    const spread = baseSize * (scatter * 0.95 + jitterLateral * 0.55);
+    const perpX = -Math.sin(angle);
+    const perpY = Math.cos(angle);
+    const latOffset = (rand() - 0.5) * 2 * spread;
+    const linOffset = (rand() - 0.5) * baseSize * scatter * 0.5;
+    const px = x + perpX * latOffset + Math.cos(angle) * linOffset;
+    const py = y + perpY * latOffset + Math.sin(angle) * linOffset;
+
+    // Opacity / Flow per engine
+    let baseAlpha =
+      preset.minOpacity + (preset.maxOpacity - preset.minOpacity) * pressure;
+    if (engine === 'watercolor') {
+      baseAlpha = Math.min(0.24, Math.max(0.06, baseAlpha * flow * 0.28));
+    } else if (engine === 'marker') {
+      baseAlpha = Math.min(0.55, Math.max(0.18, baseAlpha * flow * 0.52));
+    } else if (engine === 'pencil') {
+      baseAlpha = Math.min(0.85, Math.max(0.14, baseAlpha * flow * 0.62));
+    } else if (engine === 'charcoal' || engine === 'pastel') {
+      baseAlpha = Math.min(0.82, Math.max(0.18, baseAlpha * flow * 0.68));
+    } else if (engine === 'spray') {
+      baseAlpha = Math.min(0.45, Math.max(0.08, baseAlpha * flow * 0.35));
+    } else {
+      // oil / gouache
+      baseAlpha = Math.min(0.95, Math.max(0.25, baseAlpha * flow * 0.85));
+    }
+
+    const opJitterMul = 1 - rand() * jitterOpacity * 0.35;
+    const alpha = Math.max(0.03, Math.min(1, baseAlpha * opJitterMul));
+
+    // Rotasi stamp per karakteristik kuas
+    let stampAngle = angle;
+    if (engine === 'marker') {
+      stampAngle = preset.chiselAngle ?? 0.61;
+    } else if (engine === 'pencil' || engine === 'charcoal' || engine === 'watercolor' || engine === 'spray') {
+      stampAngle = rand() * Math.PI * 2;
+    } else {
+      stampAngle = angle + (rand() - 0.5) * 0.18;
+    }
+
+    const sprite = sprites[dabIndex % sprites.length];
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (engine === 'marker') {
+      ctx.globalCompositeOperation = 'multiply';
+    }
+    ctx.translate(px, py);
+    ctx.rotate(stampAngle);
+    ctx.drawImage(sprite, -dabSize * 0.5, -dabSize * 0.5, dabSize, dabSize);
+    ctx.restore();
+  };
+
+  ctx.save();
+  let dabIndex = 0;
+
+  if (samples.length === 1) {
+    placeDab(samples[0].x, samples[0].y, 0, samples[0].pressure, samples[0].tiltFactor, 0, 0);
+    ctx.restore();
+    return;
+  }
+
+  let carry = 0;
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const segLen = Math.hypot(dx, dy);
+    if (segLen < 0.001) continue;
+
+    const angle = Math.atan2(dy, dx);
+    let pos = carry;
+    while (pos <= segLen) {
+      const t = pos / segLen;
+      const x = a.x + dx * t;
+      const y = a.y + dy * t;
+      const pressure = a.pressure + (b.pressure - a.pressure) * t;
+      const tiltFactor = a.tiltFactor + (b.tiltFactor - a.tiltFactor) * t;
+      placeDab(x, y, angle, pressure, tiltFactor, cumDist[i - 1] + pos, dabIndex++);
+      pos += stepDist;
+    }
+    carry = pos - segLen;
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Menggambar stroke kuas menggunakan multi-engine renderer:
+ * - Ink / Monoline / Eraser -> `perfect-freehand` poligon vektor tajam
+ * - Sumi-e -> `perfect-freehand` + goresan dry-brush bristles di tepi
+ * - Pencil / Charcoal / Pastel / Watercolor / Oil / Gouache / Marker / Spray -> Stamp & Grain Engine
  */
 export function renderPerfectFreehandStroke(
   ctx: CanvasRenderingContext2D,
@@ -224,27 +526,20 @@ export function renderPerfectFreehandStroke(
 ): void {
   if (rawPoints.length === 0) return;
 
-  const hasPenPointer = rawPoints.some((p) => p.pointerType === 'pen');
-  const hasStylusPressure =
-    hasPenPointer || rawPoints.some((p) => p.pressure > 0 && Math.abs(p.pressure - 0.5) > 0.01);
-  const hasAreaData = !hasPenPointer && rawPoints.some((p) => p.width > 1.5 || p.height > 1.5);
-  const useArea = pressureMode === 'area' && hasAreaData;
+  const samples = normalizeRawPoints(rawPoints, pressureMode);
+  const engine: BrushEngineKind = preset.isEraser ? 'ink' : (preset.engine ?? 'ink');
+
+  if (engine !== 'ink' && engine !== 'sumie') {
+    renderStampStroke(ctx, samples, preset, color, engine);
+    return;
+  }
 
   let avgTiltBoost = 0;
-  const inputPts = rawPoints.map((p) => {
-    let pressure = p.pressure;
-    if (hasPenPointer) {
-      const tiltDeg = Math.hypot(p.tiltX ?? 0, p.tiltY ?? 0);
-      const tiltFactor = Math.min(1, tiltDeg / 65);
-      avgTiltBoost += tiltFactor;
-      pressure = Math.max(0.02, Math.min(1, p.pressure * (1 + tiltFactor * 0.35)));
-    } else if (useArea) {
-      const area = p.width * p.height;
-      pressure = Math.max(0.08, Math.min(1, (area - 80) / 1400));
-    }
-    return [p.x, p.y, pressure];
+  const inputPts = samples.map((s) => {
+    avgTiltBoost += s.tiltFactor;
+    return [s.x, s.y, s.pressure];
   });
-  avgTiltBoost = rawPoints.length > 0 ? avgTiltBoost / rawPoints.length : 0;
+  avgTiltBoost = samples.length > 0 ? avgTiltBoost / samples.length : 0;
 
   const outline = getStroke(inputPts, {
     size: preset.size * (1 + avgTiltBoost * 0.5),
@@ -252,7 +547,7 @@ export function renderPerfectFreehandStroke(
     smoothing: 0.62,
     streamline: preset.streamline,
     easing: (t) => t * (2 - t),
-    simulatePressure: !hasStylusPressure && !useArea,
+    simulatePressure: false,
     start: {
       cap: true,
       taper: preset.taperStart,
@@ -294,7 +589,30 @@ export function renderPerfectFreehandStroke(
   ctx.closePath();
   ctx.fill();
 
-  // Render scatter / spray / jitter particles ala ProCraft jika preset memiliki scatter atau jitterLateral
+  // Sumi-e dry-brush bristle streaks di tepi goresan
+  if (engine === 'sumie' && !preset.isEraser && samples.length > 2) {
+    ctx.strokeStyle = color;
+    ctx.lineCap = 'round';
+    for (let b = -2; b <= 2; b++) {
+      if (b === 0) continue;
+      ctx.globalAlpha = preset.maxOpacity * (0.22 + (2 - Math.abs(b)) * 0.08);
+      ctx.lineWidth = Math.max(0.8, preset.size * 0.09);
+      ctx.beginPath();
+      for (let i = 1; i < samples.length; i++) {
+        const p0 = samples[i - 1];
+        const p1 = samples[i];
+        const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x) + Math.PI * 0.5;
+        const offset = b * preset.size * 0.14 * (0.4 + p1.pressure * 0.6);
+        const ox = Math.cos(ang) * offset;
+        const oy = Math.sin(ang) * offset;
+        if (i === 1) ctx.moveTo(p0.x + ox, p0.y + oy);
+        ctx.lineTo(p1.x + ox, p1.y + oy);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Render scatter / spray particles jika preset memiliki scatter atau jitterLateral
   const scatterAmt = (preset.scatter ?? 0) + (preset.jitterLateral ?? 0);
   if (!preset.isEraser && scatterAmt > 0.04) {
     const spread = Math.max(4, preset.size * (0.45 + scatterAmt * 1.4));
