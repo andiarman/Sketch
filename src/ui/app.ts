@@ -10,10 +10,21 @@ import {
   blobToImage,
   canvasToBlob,
   deleteSketchFromDB,
+  getDeviceLabel,
+  getOrCreateDeviceId,
   listSketchesFromDB,
   loadSketchFromDB,
-  saveSketchToDB
+  saveSketchToDB,
+  setDeviceLabel
 } from '../engine/storage';
+import {
+  connectAndReceiveProject,
+  exportSketchPackBlob,
+  importSketchPackBlob,
+  normalizeTransferCode,
+  startSenderSession,
+  type SenderSessionHandle
+} from '../engine/deviceTransfer';
 import { renderProcraftBrushPreview } from '../engine/brushPreview';
 import {
   BRUSH_PRESETS,
@@ -1801,23 +1812,50 @@ export class SketchApp {
               ${thumbUrl ? `<img src="${thumbUrl}" alt="${item.title}" />` : '<span style="color:#999;font-size:12px">Empty</span>'}
             </div>
             <div class="gallery-name">${item.title}</div>
-            <div class="gallery-meta">${item.layers.length} layers • <span data-del-id="${item.id}" style="color:var(--pc-danger)">Delete</span></div>
+            <div class="gallery-meta">
+              ${item.layers.length} layers •
+              <span data-send-id="${item.id}" style="color:var(--pc-accent);font-weight:600">Kirim</span> •
+              <span data-del-id="${item.id}" style="color:var(--pc-danger)">Delete</span>
+            </div>
           </div>
         `;
       })
     );
 
+    const deviceId = getOrCreateDeviceId();
+    const deviceLabel = getDeviceLabel();
+
     this.galleryScreenEl.innerHTML = `
       <div class="gallery-header">
-        <div class="gallery-wordmark">Sketch</div>
-        <div style="display:flex;gap:8px">
+        <div>
+          <div class="gallery-wordmark">Sketch</div>
+          <div class="gallery-device-badge" id="gal-device-badge" title="Klik untuk ubah nama device">
+            📱 <span id="gal-device-name">${deviceLabel}</span> • <code>${deviceId}</code> • Penyimpanan Terpisah (${list.length})
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="pc-pill-btn" id="gal-receive" title="Terima Canvas dari Kode Unik">📲 Terima</button>
           <button class="pc-round-btn" id="gal-new" title="New Canvas">+</button>
           <button class="pc-round-btn" id="gal-close" title="Back">✕</button>
         </div>
       </div>
-      <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px">Belum ada karya. Tekan <b>+</b> untuk mulai menggambar.</div>'}</div>
+      <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px">Belum ada karya di device ini. Tekan <b>+</b> untuk menggambar atau <b>📲 Terima</b> untuk memindahkan canvas dari device lain.</div>'}</div>
+      <div class="xfer-modal-backdrop" id="xfer-modal"></div>
     `;
     this.galleryScreenEl.classList.add('open');
+
+    this.getEl('gal-device-badge').addEventListener('click', () => {
+      const next = window.prompt('Nama device ini (untuk identifikasi transfer):', getDeviceLabel());
+      if (next && next.trim()) {
+        setDeviceLabel(next);
+        const nameEl = document.getElementById('gal-device-name');
+        if (nameEl) nameEl.textContent = getDeviceLabel();
+      }
+    });
+
+    this.getEl('gal-receive').addEventListener('click', () => {
+      this.openReceiveTransferModal();
+    });
 
     this.getEl('gal-close').addEventListener('click', () => {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#canvas=${encodeURIComponent(this.currentProjectId)}`);
@@ -1834,6 +1872,13 @@ export class SketchApp {
       this.updateTopBarState();
       this.galleryScreenEl.classList.remove('open');
       this.showToast(`Created ${this.currentProjectTitle}`);
+    });
+
+    this.galleryScreenEl.querySelectorAll<HTMLElement>('[data-send-id]').forEach((sendBtn) => {
+      sendBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        void this.openSendTransferModal(sendBtn.dataset.sendId!);
+      });
     });
 
     this.galleryScreenEl.querySelectorAll<HTMLElement>('[data-del-id]').forEach((del) => {
@@ -1856,6 +1901,190 @@ export class SketchApp {
         this.updateTopBarState();
         this.galleryScreenEl.classList.remove('open');
       });
+    });
+  }
+
+  private async openSendTransferModal(projectId: string): Promise<void> {
+    const payload = await loadSketchFromDB(projectId);
+    if (!payload) {
+      this.showToast('Project tidak ditemukan');
+      return;
+    }
+    const modal = document.getElementById('xfer-modal');
+    if (!modal) return;
+
+    let session: SenderSessionHandle | null = null;
+
+    const closeModal = () => {
+      session?.destroy();
+      session = null;
+      modal.classList.remove('open');
+      modal.innerHTML = '';
+    };
+
+    modal.innerHTML = `
+      <div class="xfer-card">
+        <div class="xfer-header">
+          <div>
+            <div class="xfer-title">Kirim Canvas ke Device Lain</div>
+            <div class="xfer-sub">"${payload.title}" • ${payload.layers.length} layer (menyeluruh)</div>
+          </div>
+          <button class="pc-round-btn" id="xfer-close">✕</button>
+        </div>
+        <div class="xfer-code-box">
+          <div class="xfer-code-label">KODE UNIK KONEKSI</div>
+          <div class="xfer-code-value" id="xfer-code">------</div>
+          <button class="pc-pill-btn" id="xfer-copy" style="margin-top:8px">📋 Salin Kode</button>
+        </div>
+        <div class="xfer-progress-wrap">
+          <div class="xfer-progress-bar"><div class="xfer-progress-fill" id="xfer-fill"></div></div>
+          <div class="xfer-status" id="xfer-status">Membuka koneksi kode unik...</div>
+        </div>
+        <div class="xfer-footer-note">
+          Hanya device yang memasukkan kode unik ini yang dapat terhubung dan menerima seluruh layer canvas.
+        </div>
+        <button class="pc-pill-btn xfer-secondary-btn" id="xfer-pack-export">💾 Unduh Paket Offline (.sketchpack)</button>
+      </div>
+    `;
+    modal.classList.add('open');
+
+    const statusEl = document.getElementById('xfer-status')!;
+    const fillEl = document.getElementById('xfer-fill')!;
+    const codeEl = document.getElementById('xfer-code')!;
+
+    session = startSenderSession(payload, {
+      onStatus: (msg) => {
+        statusEl.textContent = msg;
+      },
+      onProgress: (pct, msg) => {
+        fillEl.style.width = `${pct}%`;
+        statusEl.textContent = msg;
+      },
+      onComplete: () => {
+        fillEl.style.width = '100%';
+        statusEl.textContent = '✅ Selesai! Seluruh layer berhasil dipindahkan.';
+        this.showToast('Canvas berhasil dikirim!');
+      },
+      onError: (err) => {
+        statusEl.textContent = `⚠️ ${err}`;
+      }
+    });
+    codeEl.textContent = session.code;
+
+    document.getElementById('xfer-close')?.addEventListener('click', closeModal);
+    document.getElementById('xfer-copy')?.addEventListener('click', async () => {
+      if (!session) return;
+      try {
+        await navigator.clipboard.writeText(session.code);
+        this.showToast(`Kode ${session.code} disalin`);
+      } catch {
+        this.showToast(`Kode: ${session.code}`);
+      }
+    });
+    document.getElementById('xfer-pack-export')?.addEventListener('click', async () => {
+      const blob = await exportSketchPackBlob(payload);
+      this.downloadBlob(blob, `${slugifyFilename(payload.title)}.sketchpack`);
+      this.showToast('Paket .sketchpack diunduh');
+    });
+  }
+
+  private openReceiveTransferModal(): void {
+    const modal = document.getElementById('xfer-modal');
+    if (!modal) return;
+
+    let cancelFn: (() => void) | null = null;
+    const closeModal = () => {
+      cancelFn?.();
+      cancelFn = null;
+      modal.classList.remove('open');
+      modal.innerHTML = '';
+    };
+
+    modal.innerHTML = `
+      <div class="xfer-card">
+        <div class="xfer-header">
+          <div>
+            <div class="xfer-title">Terima Canvas dari Device Lain</div>
+            <div class="xfer-sub">Masukkan 6 karakter kode unik dari device pengirim</div>
+          </div>
+          <button class="pc-round-btn" id="xfer-close">✕</button>
+        </div>
+        <div class="xfer-input-row">
+          <input type="text" id="xfer-input-code" maxlength="6" placeholder="KODE6" autocomplete="off" spellcheck="false" />
+          <button class="pc-pill-btn xfer-primary-btn" id="xfer-connect">Hubungkan</button>
+        </div>
+        <div class="xfer-progress-wrap">
+          <div class="xfer-progress-bar"><div class="xfer-progress-fill" id="xfer-fill"></div></div>
+          <div class="xfer-status" id="xfer-status">Siap menerima seluruh layer canvas ke penyimpanan device ini.</div>
+        </div>
+        <label class="pc-pill-btn xfer-secondary-btn" style="cursor:pointer;display:inline-flex;justify-content:center">
+          📂 Atau Muat File (.sketchpack)
+          <input type="file" id="xfer-pack-import" accept=".sketchpack" style="display:none" />
+        </label>
+      </div>
+    `;
+    modal.classList.add('open');
+
+    const inputEl = document.getElementById('xfer-input-code') as HTMLInputElement;
+    const connectBtn = document.getElementById('xfer-connect') as HTMLButtonElement;
+    const statusEl = document.getElementById('xfer-status')!;
+    const fillEl = document.getElementById('xfer-fill')!;
+
+    inputEl.focus();
+    inputEl.addEventListener('input', () => {
+      inputEl.value = normalizeTransferCode(inputEl.value);
+    });
+
+    const startConnect = () => {
+      const code = normalizeTransferCode(inputEl.value);
+      if (code.length !== 6) {
+        statusEl.textContent = '⚠️ Masukkan tepat 6 karakter kode unik.';
+        return;
+      }
+      connectBtn.disabled = true;
+      cancelFn?.();
+      cancelFn = connectAndReceiveProject(code, {
+        onStatus: (msg) => {
+          statusEl.textContent = msg;
+        },
+        onProgress: (pct, msg) => {
+          fillEl.style.width = `${pct}%`;
+          statusEl.textContent = msg;
+        },
+        onComplete: (proj) => {
+          fillEl.style.width = '100%';
+          this.showToast(`Diterima: ${proj.title} (${proj.layers.length} layer)`);
+          window.setTimeout(() => {
+            closeModal();
+            void this.openGalleryScreen(false);
+          }, 800);
+        },
+        onError: (err) => {
+          connectBtn.disabled = false;
+          statusEl.textContent = `⚠️ ${err}`;
+        }
+      });
+    };
+
+    connectBtn.addEventListener('click', startConnect);
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') startConnect();
+    });
+    document.getElementById('xfer-close')?.addEventListener('click', closeModal);
+
+    const fileInput = document.getElementById('xfer-pack-import') as HTMLInputElement;
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      try {
+        statusEl.textContent = 'Mengimpor paket canvas & seluruh layer...';
+        const proj = await importSketchPackBlob(file);
+        this.showToast(`Diimpor: ${proj.title} (${proj.layers.length} layer)`);
+        closeModal();
+        void this.openGalleryScreen(false);
+      } catch (err) {
+        statusEl.textContent = `⚠️ ${err instanceof Error ? err.message : 'File tidak valid'}`;
+      }
     });
   }
 

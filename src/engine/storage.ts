@@ -1,9 +1,78 @@
 import type { BlendMode, VectorStrokeItem } from './types';
 
-const DB_NAME = 'notesketch13_db';
+const LEGACY_DB_NAME = 'notesketch13_db';
 const DB_VERSION = 4;
 const STORE_NAME = 'sketches';
+const DEVICE_ID_KEY = 'sketch_device_id';
+const DEVICE_LABEL_KEY = 'sketch_device_label';
+const MIGRATED_KEY = 'sketch_device_migrated_v1';
 export const DEFAULT_PROJECT_ID = 'artwork-default';
+
+function generateDeviceId(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = 'DEV-';
+  const bytes = new Uint8Array(6);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 6; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  for (let i = 0; i < 6; i++) {
+    out += chars[bytes[i] % chars.length];
+    if (i === 2) out += '-';
+  }
+  return out;
+}
+
+function detectDeviceLabel(): string {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  if (/Redmi Note 13/i.test(ua)) return 'Redmi Note 13';
+  if (/iPad/i.test(ua)) return 'iPad';
+  if (/iPhone/i.test(ua)) return 'iPhone';
+  if (/Android/i.test(ua)) return 'Android Browser';
+  if (/Windows/i.test(ua)) return 'Windows Browser';
+  if (/Macintosh/i.test(ua)) return 'Mac Browser';
+  return 'Web Device';
+}
+
+export function getOrCreateDeviceId(): string {
+  try {
+    let id = localStorage.getItem(DEVICE_ID_KEY);
+    if (!id) {
+      id = generateDeviceId();
+      localStorage.setItem(DEVICE_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    return 'DEV-SESSION';
+  }
+}
+
+export function getDeviceLabel(): string {
+  try {
+    let label = localStorage.getItem(DEVICE_LABEL_KEY);
+    if (!label) {
+      label = detectDeviceLabel();
+      localStorage.setItem(DEVICE_LABEL_KEY, label);
+    }
+    return label;
+  } catch {
+    return detectDeviceLabel();
+  }
+}
+
+export function setDeviceLabel(label: string): void {
+  try {
+    const clean = label.trim().slice(0, 32);
+    if (clean) localStorage.setItem(DEVICE_LABEL_KEY, clean);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getDeviceDbName(): string {
+  return `${LEGACY_DB_NAME}_${getOrCreateDeviceId()}`;
+}
 
 export interface SerializedTile {
   key: string;
@@ -31,9 +100,9 @@ export interface SavedSketchPayload {
   layers: SerializedLayer[];
 }
 
-function openDB(): Promise<IDBDatabase> {
+function openRawDB(name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    const req = indexedDB.open(name, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -43,6 +112,49 @@ function openDB(): Promise<IDBDatabase> {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
+}
+
+let migrationPromise: Promise<void> | null = null;
+
+async function migrateLegacyIfNeeded(deviceDb: IDBDatabase): Promise<void> {
+  try {
+    if (localStorage.getItem(MIGRATED_KEY) === '1') return;
+    localStorage.setItem(MIGRATED_KEY, '1');
+    const legacyDb = await openRawDB(LEGACY_DB_NAME);
+    const items = await new Promise<SavedSketchPayload[]>((resolve) => {
+      if (!legacyDb.objectStoreNames.contains(STORE_NAME)) {
+        resolve([]);
+        return;
+      }
+      const tx = legacyDb.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => resolve((req.result as SavedSketchPayload[]) ?? []);
+      req.onerror = () => resolve([]);
+    });
+    legacyDb.close();
+    if (items.length > 0) {
+      await new Promise<void>((resolve) => {
+        const tx = deviceDb.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        for (const item of items) {
+          store.put(item);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    }
+  } catch {
+    // Ignore migration errors on fresh devices
+  }
+}
+
+async function openDB(): Promise<IDBDatabase> {
+  const db = await openRawDB(getDeviceDbName());
+  if (!migrationPromise) {
+    migrationPromise = migrateLegacyIfNeeded(db);
+  }
+  await migrationPromise;
+  return db;
 }
 
 export async function saveSketchToDB(payload: SavedSketchPayload): Promise<void> {

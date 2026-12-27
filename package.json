@@ -26,6 +26,7 @@
     "hammerjs": "^2.0.10",
     "idb": "^8.0.4",
     "lucide": "^1.96.0",
+    "peerjs": "^1.5.5",
     "perfect-freehand": "^1.2.3",
     "procreate-swatches-js": "github:jjjjjj12210/procreate-swatches-js",
     "q-floodfill": "^1.3.1",
