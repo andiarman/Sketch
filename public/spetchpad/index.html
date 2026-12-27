@@ -10456,6 +10456,22 @@ function doPan(e,overrideCX,overrideCY){
 function onDown(e){
   _undoGest++;   // 136e: one press = one undo group for the eraser
   _mtStart(e);
+  if(window._pc3dPutarMode&&e.touches){
+    if(e.touches.length===1){
+      cancelDraw();
+      startOrbit(e);
+      return;
+    }
+    if(e.touches.length===2){
+      cancelDraw();
+      cam.active=false;cam.panActive=true;threeFingerPan=false;tf3Anchor=null;
+      const d=pinchD(e);
+      lastPD=d;_twoFingerLock='both';_twoFingerStartD=d;
+      const cx=(e.touches[0].clientX+e.touches[1].clientX)/2,cy=(e.touches[0].clientY+e.touches[1].clientY)/2;
+      cam._panPrevX=cx;cam._panPrevY=cy;
+      return;
+    }
+  }
   // ── Stylus-only mode: finger touches always navigate, only pen draws ──
   // iPad Apple Pencil can arrive via touch pipeline with touchType='stylus'
   // — must NOT be treated as a finger navigate gesture.
@@ -10574,6 +10590,15 @@ function onMove(e){
       const d=pinchD(e);
       const cx=(e.touches[0].clientX+e.touches[1].clientX)/2;
       const cy=(e.touches[0].clientY+e.touches[1].clientY)/2;
+      if(window._pc3dPutarMode){
+        if(lastPD!==null&&lastPD>0&&d>0){
+          _zoomAnchored(Math.pow(lastPD/d,PINCH_GAIN),cx-_cachedRect.left,cy-_cachedRect.top);
+        }
+        if(!cam.panActive){cam.panActive=true;cam._panPrevX=cx;cam._panPrevY=cy;}
+        doPan(null,cx,cy);
+        lastPD=d;
+        return;
+      }
       // Stylus-only: 2-finger navigate respects gesture swap (pinch-zoom always works)
       if(stylusOnly){
         if(_twoFingerLock==='none'){
@@ -30661,6 +30686,7 @@ animate();
 
   document.querySelectorAll('[data-pc3d-tool]').forEach(function(btn) {
     btn.addEventListener('click', function() {
+      window._pc3dPutarMode = false;
       var lookB = q('blook');
       if (lookB && lookB.classList.contains('on')) lookB.click();
       q('pc3d-look-btn').classList.remove('active');
@@ -30672,13 +30698,11 @@ animate();
     });
   });
 
-  // 1-Tap Putar / View Mode (Mental Canvas 2026 pattern: 1 finger orbits without drawing)
+  // Putar Mode: 1 jari = Orbit, 2 jari = Zoom + Geser kiri/kanan/atas/bawah
   q('pc3d-look-btn').addEventListener('click', function() {
-    var lookB = q('blook');
-    if (lookB) lookB.click();
-    var isLook = lookB ? lookB.classList.contains('on') : !this.classList.contains('active');
-    this.classList.toggle('active', isLook);
-    if (isLook) {
+    window._pc3dPutarMode = !window._pc3dPutarMode;
+    this.classList.toggle('active', !!window._pc3dPutarMode);
+    if (window._pc3dPutarMode) {
       document.querySelectorAll('[data-pc3d-tool]').forEach(function(x) { x.classList.remove('active'); });
     } else {
       q('pc3d-draw-btn').classList.add('active');
