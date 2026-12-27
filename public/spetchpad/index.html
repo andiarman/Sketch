@@ -30774,8 +30774,8 @@ animate();
     if (window._applySize) window._applySize(v);
     var s = q('tcp-size'); if (s) s.value = String(v);
   });
-  bindVSlider('pc3d-s-op', 'pc3d-fill-op', 'pc3d-th-op', 'Opacity', 10, 100, 90, function(v) {
-    if (window._applyOpacity) window._applyOpacity(v / 100);
+  bindVSlider('pc3d-s-op', 'pc3d-fill-op', 'pc3d-th-op', 'Opacity', 10, 100, 95, function(v) {
+    if (window._applyOpacity) window._applyOpacity(v);
     var o = q('tcp-op'); if (o) o.value = String(v);
   });
 
