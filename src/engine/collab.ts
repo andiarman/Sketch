@@ -3,7 +3,6 @@ import { getDeviceLabel, getOrCreateDeviceId } from './storage';
 import type { BrushId, CanvasMode, RawInputPoint } from './types';
 
 const ROOM_PEER_PREFIX = 'andiarman-sketch-room-';
-const LOBBY_PEER_ID = 'andiarman-sketch-lobby-v1';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const MAX_SAFE_COLLABORATORS = 8;
 
@@ -464,131 +463,137 @@ export class CollabSession {
 }
 
 // ============================================================================
-// Serverless PeerJS + BroadcastChannel Lobby Directory for Open Shared Rooms
+// Global Cross-Device Real-Time Lobby (ntfy.sh HTTPS/SSE + BroadcastChannel)
 // ============================================================================
+const NTFY_LOBBY_URL = 'https://ntfy.sh/andiarman-sketch-lobby-v1';
 const lobbyRooms = new Map<string, OpenRoomListing>();
-let lobbyHostPeer: Peer | null = null;
-const lobbyClients = new Set<DataConnection>();
 
 function pruneStaleRooms(): void {
   const now = Date.now();
   for (const [code, r] of lobbyRooms.entries()) {
-    if (now - r.updatedAt > 35000) lobbyRooms.delete(code);
-  }
-}
-
-function broadcastLobbyRooms(): void {
-  pruneStaleRooms();
-  const rooms = Array.from(lobbyRooms.values());
-  for (const c of lobbyClients) {
-    if (c.open) c.send({ type: 'lobby-rooms', rooms });
+    if (now - r.updatedAt > 45000) lobbyRooms.delete(code);
   }
 }
 
 export function ensureLobbyHostOrAnnounce(listing: OpenRoomListing | null): void {
-  // Always broadcast locally across browser tabs + localStorage cache
+  if (!listing) return;
+  lobbyRooms.set(listing.roomCode, listing);
   try {
-    if (listing) {
-      const raw = localStorage.getItem('sketch_collab_lobby_cache');
-      const map: Record<string, OpenRoomListing> = raw ? JSON.parse(raw) : {};
-      map[listing.roomCode] = listing;
-      localStorage.setItem('sketch_collab_lobby_cache', JSON.stringify(map));
-    }
+    const raw = localStorage.getItem('sketch_collab_lobby_cache');
+    const map: Record<string, OpenRoomListing> = raw ? JSON.parse(raw) : {};
+    map[listing.roomCode] = listing;
+    localStorage.setItem('sketch_collab_lobby_cache', JSON.stringify(map));
     if (typeof BroadcastChannel !== 'undefined') {
       const bc = new BroadcastChannel('sketch-collab-lobby');
-      if (listing) bc.postMessage({ type: 'announce', listing });
+      bc.postMessage({ type: 'announce', listing });
       bc.close();
     }
   } catch {}
 
-  if (!lobbyHostPeer) {
-    const p = new Peer(LOBBY_PEER_ID);
-    p.on('open', () => {
-      lobbyHostPeer = p;
-      if (listing) lobbyRooms.set(listing.roomCode, listing);
-    });
-    p.on('connection', (conn) => {
-      lobbyClients.add(conn);
-      conn.on('open', () => {
-        pruneStaleRooms();
-        conn.send({ type: 'lobby-rooms', rooms: Array.from(lobbyRooms.values()) });
-      });
-      conn.on('data', (raw) => {
-        const msg = raw as Record<string, any>;
-        if (!msg) return;
-        if (msg.type === 'announce' && msg.listing) {
-          lobbyRooms.set(msg.listing.roomCode, msg.listing as OpenRoomListing);
-          broadcastLobbyRooms();
-        } else if (msg.type === 'unannounce' && msg.roomCode) {
-          lobbyRooms.delete(msg.roomCode);
-          broadcastLobbyRooms();
-        } else if (msg.type === 'list') {
-          pruneStaleRooms();
-          conn.send({ type: 'lobby-rooms', rooms: Array.from(lobbyRooms.values()) });
-        }
-      });
-      conn.on('close', () => lobbyClients.delete(conn));
-    });
-    p.on('error', () => {
-      // Another device already hosts LOBBY_PEER_ID — connect as client to announce
-      try { p.destroy(); } catch {}
-      if (listing) {
-        const client = new Peer();
-        client.on('open', () => {
-          const c = client.connect(LOBBY_PEER_ID, { reliable: true });
-          c.on('open', () => {
-            c.send({ type: 'announce', listing });
-            setTimeout(() => { try { client.destroy(); } catch {} }, 400);
-          });
-          c.on('error', () => { try { client.destroy(); } catch {} });
-        });
-      }
-    });
-  } else if (listing) {
-    lobbyRooms.set(listing.roomCode, listing);
-    broadcastLobbyRooms();
-  }
+  // Publish globally over HTTPS so every other device sees it in real time
+  const payload = JSON.stringify({ kind: 'room', listing });
+  void fetch(NTFY_LOBBY_URL, {
+    method: 'POST',
+    body: payload.length > 3800 ? JSON.stringify({ kind: 'room', listing: { ...listing, previewDataUrl: undefined } }) : payload
+  }).catch(() => {});
 }
 
-export function fetchOpenCollabRooms(timeoutMs = 1600): Promise<OpenRoomListing[]> {
-  return new Promise((resolve) => {
-    pruneStaleRooms();
-    const collected = new Map<string, OpenRoomListing>(lobbyRooms);
-    try {
-      const raw = localStorage.getItem('sketch_collab_lobby_cache');
-      if (raw) {
-        const map = JSON.parse(raw) as Record<string, OpenRoomListing>;
-        const now = Date.now();
-        for (const [k, r] of Object.entries(map)) {
-          if (r && now - r.updatedAt < 45000) collected.set(k, r);
+export function unannounceCollabRoom(roomCode: string): void {
+  if (!roomCode) return;
+  lobbyRooms.delete(roomCode);
+  try {
+    const raw = localStorage.getItem('sketch_collab_lobby_cache');
+    if (raw) {
+      const map = JSON.parse(raw) as Record<string, OpenRoomListing>;
+      delete map[roomCode];
+      localStorage.setItem('sketch_collab_lobby_cache', JSON.stringify(map));
+    }
+  } catch {}
+  void fetch(NTFY_LOBBY_URL, {
+    method: 'POST',
+    body: JSON.stringify({ kind: 'close', roomCode })
+  }).catch(() => {});
+}
+
+function applyLobbyEventJson(rawText: string, target: Map<string, OpenRoomListing>): void {
+  try {
+    const ev = JSON.parse(rawText);
+    const bodyStr = typeof ev.message === 'string' ? ev.message : rawText;
+    const msg = JSON.parse(bodyStr);
+    if (msg?.kind === 'room' && msg.listing?.roomCode) {
+      const r = msg.listing as OpenRoomListing;
+      if (Date.now() - r.updatedAt < 50000) {
+        const prev = target.get(r.roomCode);
+        if (!prev || r.updatedAt >= prev.updatedAt) {
+          target.set(r.roomCode, r);
         }
       }
-    } catch {}
-    if (lobbyHostPeer && lobbyHostPeer.open) {
-      resolve(Array.from(collected.values()));
-      return;
+    } else if (msg?.kind === 'close' && msg.roomCode) {
+      target.delete(msg.roomCode);
     }
-    let done = false;
-    const finish = (p?: Peer) => {
-      if (done) return;
-      done = true;
-      try { p?.destroy(); } catch {}
-      resolve(Array.from(collected.values()));
-    };
-    const p = new Peer();
-    const timer = window.setTimeout(() => finish(p), timeoutMs);
-    p.on('open', () => {
-      const c = p.connect(LOBBY_PEER_ID, { reliable: true });
-      c.on('data', (raw) => {
-        const msg = raw as Record<string, any>;
-        if (msg?.type === 'lobby-rooms' && Array.isArray(msg.rooms)) {
-          for (const r of msg.rooms) collected.set(r.roomCode, r);
-          clearTimeout(timer);
-          finish(p);
-        }
-      });
-      c.on('error', () => { clearTimeout(timer); finish(p); });
-    });
-    p.on('error', () => { clearTimeout(timer); finish(p); });
+  } catch {}
+}
+
+export async function fetchOpenCollabRooms(): Promise<OpenRoomListing[]> {
+  pruneStaleRooms();
+  const collected = new Map<string, OpenRoomListing>(lobbyRooms);
+  try {
+    const raw = localStorage.getItem('sketch_collab_lobby_cache');
+    if (raw) {
+      const map = JSON.parse(raw) as Record<string, OpenRoomListing>;
+      const now = Date.now();
+      for (const [k, r] of Object.entries(map)) {
+        if (r && now - r.updatedAt < 45000) collected.set(k, r);
+      }
+    }
+  } catch {}
+
+  try {
+    const ctrl = new AbortController();
+    const t = window.setTimeout(() => ctrl.abort(), 3000);
+    const res = await fetch(`${NTFY_LOBBY_URL}/json?poll=1&since=2m`, { signal: ctrl.signal });
+    clearTimeout(t);
+    if (res.ok) {
+      const text = await res.text();
+      for (const line of text.split('\n')) {
+        if (line.trim()) applyLobbyEventJson(line, collected);
+      }
+    }
+  } catch {}
+
+  const now = Date.now();
+  return Array.from(collected.values()).filter((r) => now - r.updatedAt < 45000);
+}
+
+export function subscribeOpenCollabRooms(onRooms: (rooms: OpenRoomListing[]) => void): () => void {
+  const liveMap = new Map<string, OpenRoomListing>(lobbyRooms);
+  let closed = false;
+  let es: EventSource | null = null;
+
+  const emit = () => {
+    if (closed) return;
+    const now = Date.now();
+    for (const [k, r] of liveMap.entries()) {
+      if (now - r.updatedAt >= 45000) liveMap.delete(k);
+    }
+    onRooms(Array.from(liveMap.values()));
+  };
+
+  void fetchOpenCollabRooms().then((initial) => {
+    for (const r of initial) liveMap.set(r.roomCode, r);
+    emit();
   });
+
+  try {
+    es = new EventSource(`${NTFY_LOBBY_URL}/sse?since=1m`);
+    es.onmessage = (e) => {
+      applyLobbyEventJson(e.data, liveMap);
+      emit();
+    };
+  } catch {}
+
+  return () => {
+    closed = true;
+    try { es?.close(); } catch {}
+  };
 }

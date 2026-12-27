@@ -44,9 +44,10 @@ import {
   CollabSession,
   MAX_SAFE_COLLABORATORS,
   ensureLobbyHostOrAnnounce,
-  fetchOpenCollabRooms,
   generateRoomCode,
   hashRoomPassword,
+  subscribeOpenCollabRooms,
+  unannounceCollabRoom,
   type CollabPeerInfo,
   type CollabSnapshot,
   type CollabStrokePacket,
@@ -160,6 +161,7 @@ export class SketchApp {
   private collabPeers: CollabPeerInfo[] = [];
   private pendingQuotaRequests: QuotaRequestItem[] = [];
   private lobbyTimer: number | null = null;
+  private lobbyUnsubscribe: (() => void) | null = null;
   private remoteCursors = new Map<string, { name: string; x: number; y: number; color: string; updatedAt: number }>();
   private lastCursorSentAt = 0;
   private chatMessages: Array<{ name: string; text: string; ts: number; mine?: boolean }> = [];
@@ -2525,7 +2527,10 @@ export class SketchApp {
     this.galleryScreenEl.classList.add('open');
 
     if (this.galleryFilter === 'shared') {
-      void this.populateOpenRoomsSection();
+      this.subscribeOpenRoomsSection();
+    } else if (this.lobbyUnsubscribe) {
+      this.lobbyUnsubscribe();
+      this.lobbyUnsubscribe = null;
     }
 
     this.galleryScreenEl.querySelectorAll<HTMLButtonElement>('[data-gfilter]').forEach((btn) => {
@@ -4077,42 +4082,46 @@ export class SketchApp {
     return true;
   }
 
-  private async populateOpenRoomsSection(): Promise<void> {
-    const sec = document.getElementById('open-rooms-section');
-    if (!sec) return;
-    const rooms: OpenRoomListing[] = await fetchOpenCollabRooms();
-    if (!document.body.contains(sec)) return;
-    if (rooms.length === 0) {
-      sec.innerHTML = `<div style="font-size:12px;color:var(--pc-gallery-size);padding:4px 0">Belum ada ruang artboard bersama yang sedang aktif saat ini.</div>`;
-      return;
+  private subscribeOpenRoomsSection(): void {
+    if (this.lobbyUnsubscribe) {
+      this.lobbyUnsubscribe();
+      this.lobbyUnsubscribe = null;
     }
-    sec.innerHTML = `
-      <div style="font-size:12px;font-weight:700;color:var(--pc-gallery-title)">Artboard Bersama Sedang Aktif (${rooms.length})</div>
-      ${rooms
-        .map(
-          (r) => `
-        <div class="open-room-card">
-          <div class="open-room-thumb">
-            ${r.previewDataUrl ? `<img src="${r.previewDataUrl}" alt="${r.title}" />` : `<span>${pcSvg(r.canvasMode === 'sketch3d' ? 'cube' : 'canvas', 18)}</span>`}
-          </div>
-          <div style="min-width:0;flex:1">
-            <div style="font-size:13px;font-weight:700;color:var(--pc-gallery-title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.title}</div>
-            <div style="font-size:11px;color:var(--pc-gallery-name)">${pcSvg('users', 11)} ${r.activeCount}/${r.maxCollaborators} aktif • ${r.canvasMode} • ${r.hasPassword ? `${pcSvg('lock', 10)} Terkunci` : 'Terbuka'}</div>
-          </div>
-          <button class="pc-action-btn" data-quick-join="${r.roomCode}" data-has-pw="${r.hasPassword ? '1' : '0'}">${r.hasPassword ? 'Buka' : 'Masuk'}</button>
-        </div>`
-        )
-        .join('')}
-    `;
-    sec.querySelectorAll<HTMLButtonElement>('[data-quick-join]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const code = btn.dataset.quickJoin!;
-        const hasPw = btn.dataset.hasPw === '1';
-        if (!hasPw) {
-          this.joinCollabRoomDirect(code);
-        } else {
-          this.openJoinCollabModal(code, true);
-        }
+    this.lobbyUnsubscribe = subscribeOpenCollabRooms((rooms: OpenRoomListing[]) => {
+      const sec = document.getElementById('open-rooms-section');
+      if (!sec || !document.body.contains(sec)) return;
+      if (rooms.length === 0) {
+        sec.innerHTML = `<div style="font-size:12px;color:var(--pc-gallery-size);padding:4px 0">Belum ada ruang artboard bersama yang sedang aktif saat ini.</div>`;
+        return;
+      }
+      sec.innerHTML = `
+        <div style="font-size:12px;font-weight:700;color:var(--pc-gallery-title)">Artboard Bersama Sedang Aktif (${rooms.length})</div>
+        ${rooms
+          .map(
+            (r) => `
+          <div class="open-room-card">
+            <div class="open-room-thumb">
+              ${r.previewDataUrl ? `<img src="${r.previewDataUrl}" alt="${r.title}" />` : `<span>${pcSvg(r.canvasMode === 'sketch3d' ? 'cube' : 'canvas', 18)}</span>`}
+            </div>
+            <div style="min-width:0;flex:1">
+              <div style="font-size:13px;font-weight:700;color:var(--pc-gallery-title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.title}</div>
+              <div style="font-size:11px;color:var(--pc-gallery-name)">${pcSvg('users', 11)} ${r.activeCount}/${r.maxCollaborators} aktif • ${r.canvasMode} • ${r.hasPassword ? `${pcSvg('lock', 10)} Terkunci` : 'Terbuka'}</div>
+            </div>
+            <button class="pc-action-btn" data-quick-join="${r.roomCode}" data-has-pw="${r.hasPassword ? '1' : '0'}">${r.hasPassword ? 'Buka' : 'Masuk'}</button>
+          </div>`
+          )
+          .join('')}
+      `;
+      sec.querySelectorAll<HTMLButtonElement>('[data-quick-join]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const code = btn.dataset.quickJoin!;
+          const hasPw = btn.dataset.hasPw === '1';
+          if (!hasPw) {
+            this.joinCollabRoomDirect(code);
+          } else {
+            this.openJoinCollabModal(code, true);
+          }
+        });
       });
     });
   }
@@ -4135,14 +4144,14 @@ export class SketchApp {
       try {
         if (!this.displayCanvas || this.displayCanvas.width === 0) return undefined;
         const c = document.createElement('canvas');
-        c.width = 144;
-        c.height = 192;
+        c.width = 84;
+        c.height = 112;
         const ctx = c.getContext('2d');
         if (!ctx) return undefined;
         ctx.fillStyle = this.layers.backgroundColor || '#ffffff';
         ctx.fillRect(0, 0, c.width, c.height);
         ctx.drawImage(this.displayCanvas, 0, 0, c.width, c.height);
-        return c.toDataURL('image/jpeg', 0.62);
+        return c.toDataURL('image/jpeg', 0.45);
       } catch {
         return undefined;
       }
@@ -4171,6 +4180,9 @@ export class SketchApp {
     if (this.lobbyTimer !== null) {
       clearInterval(this.lobbyTimer);
       this.lobbyTimer = null;
+    }
+    if (this.collabSession?.role === 'host' && this.collabMeta?.roomCode) {
+      unannounceCollabRoom(this.collabMeta.roomCode);
     }
     if (this.collabSession) {
       this.collabSession.destroy();
