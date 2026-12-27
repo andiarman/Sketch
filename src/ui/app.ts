@@ -75,6 +75,8 @@ export class SketchApp {
   private toastEl!: HTMLElement;
   private sheetBackdropEl!: HTMLElement;
   private sheetPanelEl!: HTMLElement;
+  private refWindowEl!: HTMLElement;
+  private refImgEl!: HTMLImageElement;
 
   private layers!: LayerManager;
   private logicalW = 0;
@@ -256,6 +258,15 @@ export class SketchApp {
 
       <!-- ProCraft Gallery Screen -->
       <div class="gallery-screen" id="gallery-screen"></div>
+
+      <!-- ProCraft Floating Reference Window -->
+      <div class="pc-ref-window" id="pc-ref-window">
+        <div class="pc-ref-bar" id="pc-ref-bar">
+          <span>Reference</span>
+          <button id="pc-ref-close" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:700">✕</button>
+        </div>
+        <img id="pc-ref-img" alt="Reference" />
+      </div>
     `;
 
     this.viewportEl = this.getEl('viewport');
@@ -275,6 +286,26 @@ export class SketchApp {
     this.toastEl = this.getEl('toast');
     this.sheetBackdropEl = this.getEl('sheet-backdrop');
     this.sheetPanelEl = this.getEl('sheet-panel');
+    this.refWindowEl = this.getEl('pc-ref-window');
+    this.refImgEl = this.getEl('pc-ref-img') as HTMLImageElement;
+
+    this.getEl('pc-ref-close').addEventListener('click', () => {
+      this.refWindowEl.classList.remove('open');
+    });
+    let refDrag = { active: false, sx: 0, sy: 0, ox: 0, oy: 0 };
+    this.refWindowEl.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).id === 'pc-ref-close') return;
+      this.refWindowEl.setPointerCapture(e.pointerId);
+      const r = this.refWindowEl.getBoundingClientRect();
+      refDrag = { active: true, sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top };
+    });
+    this.refWindowEl.addEventListener('pointermove', (e) => {
+      if (!refDrag.active) return;
+      this.refWindowEl.style.left = `${refDrag.ox + (e.clientX - refDrag.sx)}px`;
+      this.refWindowEl.style.top = `${refDrag.oy + (e.clientY - refDrag.sy)}px`;
+      this.refWindowEl.style.right = 'auto';
+    });
+    this.refWindowEl.addEventListener('pointerup', () => { refDrag.active = false; });
 
     document.body.classList.toggle('auto-hide-ui', this.thumbSettings.autoHideUi);
     this.bindToolbarEvents();
@@ -1135,6 +1166,7 @@ export class SketchApp {
         (l, idx) => `
       <div class="layer-row ${idx === this.layers.activeIndex ? 'active' : ''}" data-layer-idx="${idx}">
         <button class="pc-pill-btn" data-vis="${idx}">${l.visible ? '👁' : '✕'}</button>
+        <button class="pc-pill-btn" data-alock="${idx}" title="Alpha Lock" style="${l.alphaLock ? 'background:var(--pc-accent);color:#fff' : ''}">🔒</button>
         <span class="layer-name">${l.name}</span>
         <select data-blend="${idx}" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:5px;font-size:12px">
           ${(['source-over', 'multiply', 'screen', 'overlay'] as BlendMode[])
@@ -1213,6 +1245,13 @@ export class SketchApp {
         this.renderLayersSheet();
       });
     });
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-alock]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.layers.toggleAlphaLock(Number(btn.dataset.alock));
+        this.renderLayersSheet();
+        this.showToast('Alpha Lock toggled');
+      });
+    });
     this.sheetPanelEl.querySelectorAll<HTMLSelectElement>('[data-blend]').forEach((sel) => {
       sel.addEventListener('change', () => {
         this.layers.setBlendMode(Number(sel.dataset.blend), sel.value as BlendMode);
@@ -1235,6 +1274,7 @@ export class SketchApp {
       bodyHtml = `
         <div class="pc-card-group">
           <div class="setting-row"><span>Insert a Photo to Active Layer</span><input type="file" id="act-insert-photo" accept="image/*" style="max-width:170px;font-size:11px" /></div>
+          <div class="setting-row"><span>Add Text (Teks ke Kanvas)</span><button class="pc-action-btn" id="act-add-text">Add Text</button></div>
           <div class="setting-row"><span>Bucket Fill Mode (Ember Cat)</span><button class="pc-action-btn" id="act-fill">Aktifkan</button></div>
           <div class="setting-row"><span>Clear Active Layer</span><button class="pc-pill-btn" id="act-clear" style="color:var(--pc-danger)">Clear</button></div>
         </div>
@@ -1258,6 +1298,15 @@ export class SketchApp {
               <option value="horizontal" ${this.symmetryMode === 'horizontal' ? 'selected' : ''}>Horizontal</option>
               <option value="quad" ${this.symmetryMode === 'quad' ? 'selected' : ''}>Quadrant</option>
             </select>
+          </div>
+          <div class="setting-row"><span>Animation Onion Skin</span><input type="checkbox" id="chk-onion" ${this.layers.onionSkin ? 'checked' : ''} /></div>
+          <div class="setting-row"><span>Reference Picture Window</span><input type="file" id="act-ref-photo" accept="image/*" style="max-width:170px;font-size:11px" /></div>
+          <div class="setting-row">
+            <span>Flip Active Layer</span>
+            <div style="display:flex;gap:6px">
+              <button class="pc-pill-btn" id="btn-flip-h">Flip H</button>
+              <button class="pc-pill-btn" id="btn-flip-v">Flip V</button>
+            </div>
           </div>
           <div class="setting-row"><span>Time-Lapse Replay (${this.recordedStrokes.length} strokes)</span><button class="pc-action-btn" id="btn-timelapse">▶ Play</button></div>
           <div class="setting-row"><span>Canvas Info</span><span style="color:var(--pc-title)">${this.layers.layers.length} layers • ${this.layers.getTotalTileCount()} tiles (512px)</span></div>
@@ -1350,6 +1399,28 @@ export class SketchApp {
         this.closeSheet();
         this.showToast('Foto ditambahkan ke layer');
       });
+      this.getEl('act-add-text').addEventListener('click', () => {
+        const text = window.prompt('Masukkan teks untuk kanvas:');
+        if (!text) return;
+        const cx = (-this.transform.tx + this.logicalW * 0.5) / this.transform.scale;
+        const cy = (-this.transform.ty + this.logicalH * 0.5) / this.transform.scale;
+        const fontSize = Math.max(24, this.customSize * 2);
+        this.layers.drawToActiveLayer(
+          { minX: cx - 300, minY: cy - fontSize, maxX: cx + 300, maxY: cy + fontSize },
+          (ctx) => {
+            ctx.fillStyle = this.activeColor;
+            ctx.font = `700 ${fontSize}px Inter, system-ui, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, cx, cy);
+          }
+        );
+        this.compositeAll();
+        this.updateTopBarState();
+        this.scheduleAutoSave();
+        this.closeSheet();
+        this.showToast('Teks ditambahkan');
+      });
       this.getEl('act-fill').addEventListener('click', () => {
         this.setToolMode('fill');
         this.closeSheet();
@@ -1371,6 +1442,30 @@ export class SketchApp {
       (this.getEl('sel-symmetry') as HTMLSelectElement).addEventListener('change', (e) => {
         this.symmetryMode = (e.target as HTMLSelectElement).value as SymmetryMode;
         this.drawGuidesOverlay();
+      });
+      (this.getEl('chk-onion') as HTMLInputElement).addEventListener('change', (e) => {
+        this.layers.onionSkin = (e.target as HTMLInputElement).checked;
+        this.compositeAll();
+      });
+      (this.getEl('act-ref-photo') as HTMLInputElement).addEventListener('change', (e) => {
+        const file = (e.target as HTMLInputElement).files?.[0];
+        if (!file) return;
+        this.refImgEl.src = URL.createObjectURL(file);
+        this.refWindowEl.classList.add('open');
+        this.closeSheet();
+        this.showToast('Reference window dibuka');
+      });
+      this.getEl('btn-flip-h').addEventListener('click', () => {
+        this.layers.flipActiveLayer(true);
+        this.compositeAll();
+        this.scheduleAutoSave();
+        this.showToast('Flipped Horizontal');
+      });
+      this.getEl('btn-flip-v').addEventListener('click', () => {
+        this.layers.flipActiveLayer(false);
+        this.compositeAll();
+        this.scheduleAutoSave();
+        this.showToast('Flipped Vertical');
       });
       this.getEl('btn-timelapse').addEventListener('click', () => {
         this.closeSheet();

@@ -63,6 +63,7 @@ export interface LayerItem {
   id: string;
   name: string;
   visible: boolean;
+  alphaLock: boolean;
   opacity: number;
   blendMode: BlendMode;
   tiles: Map<string, HTMLCanvasElement>;

@@ -33,6 +33,7 @@ export class LayerManager {
   layers: LayerItem[] = [];
   activeIndex = 0;
   backgroundColor = '#ffffff';
+  onionSkin = false;
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
 
@@ -71,6 +72,7 @@ export class LayerManager {
       id: `layer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: name ?? `Layer ${this.layers.length + 1}`,
       visible: true,
+      alphaLock: false,
       opacity: 1,
       blendMode: 'source-over',
       tiles: new Map()
@@ -99,6 +101,7 @@ export class LayerManager {
       id: `layer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: `${src.name} Copy`,
       visible: src.visible,
+      alphaLock: src.alphaLock,
       opacity: src.opacity,
       blendMode: src.blendMode,
       tiles
@@ -157,6 +160,65 @@ export class LayerManager {
 
   toggleVisibility(index: number): void {
     if (this.layers[index]) this.layers[index].visible = !this.layers[index].visible;
+  }
+
+  toggleAlphaLock(index: number): void {
+    if (this.layers[index]) this.layers[index].alphaLock = !this.layers[index].alphaLock;
+  }
+
+  flipActiveLayer(horizontal: boolean): void {
+    const layer = this.getActiveLayer();
+    if (layer.tiles.size === 0) return;
+    const bounds = this.getContentBounds();
+    const flat = this.renderLayerToFlatCanvas(layer, bounds);
+    const flipped = document.createElement('canvas');
+    flipped.width = flat.width;
+    flipped.height = flat.height;
+    const fCtx = flipped.getContext('2d');
+    if (!fCtx) return;
+
+    fCtx.save();
+    if (horizontal) {
+      fCtx.translate(flipped.width, 0);
+      fCtx.scale(-1, 1);
+    } else {
+      fCtx.translate(0, flipped.height);
+      fCtx.scale(1, -1);
+    }
+    fCtx.drawImage(flat, 0, 0);
+    fCtx.restore();
+
+    const patches: TilePatch[] = [];
+    for (const [key, tile] of layer.tiles.entries()) {
+      const ctx = tile.getContext('2d', { willReadFrequently: true });
+      if (!ctx) continue;
+      patches.push({ key, before: ctx.getImageData(0, 0, this.tilePx, this.tilePx), after: null });
+    }
+    layer.tiles.clear();
+
+    const tx0 = Math.floor(bounds.minX / TILE_SIZE);
+    const tx1 = Math.floor((bounds.minX + bounds.width - 1) / TILE_SIZE);
+    const ty0 = Math.floor(bounds.minY / TILE_SIZE);
+    const ty1 = Math.floor((bounds.minY + bounds.height - 1) / TILE_SIZE);
+
+    for (let tx = tx0; tx <= tx1; tx++) {
+      for (let ty = ty0; ty <= ty1; ty++) {
+        const key = tileKey(tx, ty);
+        const tile = this.getOrCreateTile(layer, tx, ty);
+        const ctx = tile.getContext('2d', { willReadFrequently: true });
+        if (!ctx) continue;
+        ctx.drawImage(
+          flipped,
+          (bounds.minX - tx * TILE_SIZE) * this.dpr,
+          (bounds.minY - ty * TILE_SIZE) * this.dpr
+        );
+        const after = ctx.getImageData(0, 0, this.tilePx, this.tilePx);
+        const existingPatch = patches.find((p) => p.key === key);
+        if (existingPatch) existingPatch.after = after;
+        else patches.push({ key, before: null, after });
+      }
+    }
+    this.pushPatches(patches);
   }
 
   private pushPatches(patches: TilePatch[], layerIndex = this.activeIndex): void {
@@ -243,6 +305,9 @@ export class LayerManager {
 
         ctx.save();
         ctx.setTransform(this.dpr, 0, 0, this.dpr, -tx * TILE_SIZE * this.dpr, -ty * TILE_SIZE * this.dpr);
+        if (layer.alphaLock) {
+          ctx.globalCompositeOperation = 'source-atop';
+        }
         drawFn(ctx);
         ctx.restore();
 
@@ -451,9 +516,11 @@ export class LayerManager {
       transform.ty * this.dpr
     );
 
-    for (const layer of this.layers) {
-      if (!layer.visible || layer.opacity <= 0) continue;
-      targetCtx.globalAlpha = layer.opacity;
+    for (let idx = 0; idx < this.layers.length; idx++) {
+      const layer = this.layers[idx];
+      const isOnion = this.onionSkin && idx === this.activeIndex - 1;
+      if (!isOnion && (!layer.visible || layer.opacity <= 0)) continue;
+      targetCtx.globalAlpha = isOnion ? Math.min(0.25, layer.opacity) : layer.opacity;
       targetCtx.globalCompositeOperation = layer.blendMode;
       for (let tx = tx0; tx <= tx1; tx++) {
         for (let ty = ty0; ty <= ty1; ty++) {
