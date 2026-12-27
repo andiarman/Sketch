@@ -113,10 +113,6 @@ export class SketchApp {
   private viewportEl!: HTMLElement;
   private displayCanvas!: HTMLCanvasElement;
   private displayCtx!: CanvasRenderingContext2D;
-  private frameBackCanvas: HTMLCanvasElement = document.createElement('canvas');
-  private frameBackCtx: CanvasRenderingContext2D | null = this.frameBackCanvas.getContext('2d', { alpha: false });
-  private liveFrameCanvas: HTMLCanvasElement = document.createElement('canvas');
-  private liveFrameCtx: CanvasRenderingContext2D | null = this.liveFrameCanvas.getContext('2d', { alpha: false });
   private previewCanvas!: HTMLCanvasElement;
   private rafNavId: number | null = null;
   private previewCtx!: CanvasRenderingContext2D;
@@ -425,13 +421,13 @@ export class SketchApp {
   }
 
   private setupCanvases(): void {
-    for (const canvas of [this.displayCanvas, this.previewCanvas, this.guidesCanvas, this.frameBackCanvas, this.liveFrameCanvas]) {
+    for (const canvas of [this.displayCanvas, this.previewCanvas, this.guidesCanvas]) {
       canvas.width = Math.round(this.logicalW * this.layers.dpr);
       canvas.height = Math.round(this.logicalH * this.layers.dpr);
     }
 
     const dCtx =
-      this.displayCanvas.getContext('2d', { alpha: false, desynchronized: true }) ??
+      this.displayCanvas.getContext('2d', { alpha: false }) ??
       this.displayCanvas.getContext('2d');
     const pCtx = this.previewCanvas.getContext('2d');
     const gCtx = this.guidesCanvas.getContext('2d');
@@ -1216,12 +1212,7 @@ export class SketchApp {
     this.tactile.onRelease(0, 'touch');
     document.body.classList.remove('is-drawing');
     this.updateCrosshair(0, 0, false);
-    if (this.frameBackCtx) {
-      this.displayCtx.save();
-      this.displayCtx.setTransform(1, 0, 0, 1, 0, 0);
-      this.displayCtx.drawImage(this.frameBackCanvas, 0, 0);
-      this.displayCtx.restore();
-    }
+    this.clearPreviewCanvas();
   }
 
   private clearPreviewCanvas(): void {
@@ -1232,21 +1223,12 @@ export class SketchApp {
   }
 
   private renderLivePreview(predictedTail: RawInputPoint[]): void {
-    const useAtomicBlit = Boolean(this.liveFrameCtx && this.frameBackCanvas.width > 0);
-    const targetCtx = useAtomicBlit ? this.liveFrameCtx! : this.previewCtx;
-    if (useAtomicBlit) {
-      targetCtx.save();
-      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-      targetCtx.drawImage(this.frameBackCanvas, 0, 0);
-      targetCtx.restore();
-    } else {
-      this.clearPreviewCanvas();
-    }
+    this.clearPreviewCanvas();
     const preset = this.getActivePreset();
     const combined = predictedTail.length > 0 ? [...this.rawStroke, ...predictedTail] : this.rawStroke;
 
-    targetCtx.save();
-    targetCtx.setTransform(
+    this.previewCtx.save();
+    this.previewCtx.setTransform(
       this.transform.scale * this.layers.dpr,
       0,
       0,
@@ -1258,10 +1240,10 @@ export class SketchApp {
     for (const symPts of symStrokes) {
       if (preset.isFlower) {
         const pts = computeStrokePoints(symPts, preset, this.thumbSettings.pressureMode);
-        renderFlowerStroke(targetCtx, pts, this.activeFlowerUrl);
+        renderFlowerStroke(this.previewCtx, pts, this.activeFlowerUrl);
       } else {
         renderPerfectFreehandStroke(
-          targetCtx,
+          this.previewCtx,
           symPts,
           { ...preset, isEraser: false },
           preset.isEraser ? 'rgba(239,68,68,0.45)' : this.activeColor,
@@ -1275,26 +1257,19 @@ export class SketchApp {
       const tip = this.rawStroke[this.rawStroke.length - 1];
       const liveP = tip.pointerType === 'pen' ? Math.max(0.15, tip.pressure) : 0.65;
       const nibR = Math.max(2, preset.size * 0.5 * (0.45 + liveP * 0.55));
-      targetCtx.save();
-      targetCtx.beginPath();
-      targetCtx.arc(tip.x, tip.y, nibR, 0, Math.PI * 2);
-      targetCtx.lineWidth = Math.max(1 / this.transform.scale, 1.1 / this.transform.scale);
-      targetCtx.strokeStyle = preset.isEraser ? 'rgba(239,68,68,0.75)' : 'rgba(255,255,255,0.65)';
-      targetCtx.stroke();
-      targetCtx.beginPath();
-      targetCtx.arc(tip.x, tip.y, nibR + 0.8 / this.transform.scale, 0, Math.PI * 2);
-      targetCtx.strokeStyle = 'rgba(15,23,42,0.45)';
-      targetCtx.stroke();
-      targetCtx.restore();
+      this.previewCtx.save();
+      this.previewCtx.beginPath();
+      this.previewCtx.arc(tip.x, tip.y, nibR, 0, Math.PI * 2);
+      this.previewCtx.lineWidth = Math.max(1 / this.transform.scale, 1.1 / this.transform.scale);
+      this.previewCtx.strokeStyle = preset.isEraser ? 'rgba(239,68,68,0.75)' : 'rgba(255,255,255,0.65)';
+      this.previewCtx.stroke();
+      this.previewCtx.beginPath();
+      this.previewCtx.arc(tip.x, tip.y, nibR + 0.8 / this.transform.scale, 0, Math.PI * 2);
+      this.previewCtx.strokeStyle = 'rgba(15,23,42,0.45)';
+      this.previewCtx.stroke();
+      this.previewCtx.restore();
     }
-    targetCtx.restore();
-
-    if (useAtomicBlit) {
-      this.displayCtx.save();
-      this.displayCtx.setTransform(1, 0, 0, 1, 0, 0);
-      this.displayCtx.drawImage(this.liveFrameCanvas, 0, 0);
-      this.displayCtx.restore();
-    }
+    this.previewCtx.restore();
   }
 
   private updateCrosshair(clientX: number, clientY: number, visible: boolean): void {
@@ -1322,15 +1297,7 @@ export class SketchApp {
   private navCrispTimer: number | null = null;
 
   private compositeAll(fastNav = false): void {
-    if (this.frameBackCtx) {
-      this.layers.compositeViewport(this.frameBackCtx, this.transform, this.logicalW, this.logicalH, fastNav);
-      this.displayCtx.save();
-      this.displayCtx.setTransform(1, 0, 0, 1, 0, 0);
-      this.displayCtx.drawImage(this.frameBackCanvas, 0, 0);
-      this.displayCtx.restore();
-    } else {
-      this.layers.compositeViewport(this.displayCtx, this.transform, this.logicalW, this.logicalH, fastNav);
-    }
+    this.layers.compositeViewport(this.displayCtx, this.transform, this.logicalW, this.logicalH, fastNav);
   }
 
   private performUndo(): void {
