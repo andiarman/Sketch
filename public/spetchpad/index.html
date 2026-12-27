@@ -2415,24 +2415,40 @@ html, body, .btn, button, input, select, #toast {
   -webkit-backdrop-filter: blur(18px);
 }
 
-/* Hide legacy Spetchpad bars replaced by ProCraft 3D HUD */
-#topbar, #tc, #btbhide, #bhide, #bprims, #sidecol-uw, #uw-side, #lcl-float-group, #sbar {
+/* Hide ALL legacy Spetchpad bars & overlays so zero overlap can occur */
+#topbar, #tc, #btbhide, #bhide, #bprims, #sidecol, #sidecol-uw, #uw-side, #lcl-float-group, #sbar, #narrow-bar, #ftp, #nav-card, #ghud {
+  display: none !important;
+  pointer-events: none !important;
+}
+body:not(.pc3d-gizmo-open) #ctl {
   display: none !important;
   pointer-events: none !important;
 }
 
 /* ProCraft 3D HUD Layout (2026 Liquid Glass & Zero-Overlap Thumb-Zone Ergonomics) */
-.pc3d-top-left, .pc3d-top-right, .pc3d-sidebar, .pc3d-bottom-dock {
+.pc3d-top-bar, .pc3d-sidebar, .pc3d-bottom-dock {
   transition: opacity 0.22s ease, transform 0.22s ease;
 }
-body.pc3d-drawing .pc3d-top-left,
-body.pc3d-drawing .pc3d-top-right,
+body.pc3d-drawing .pc3d-top-bar,
 body.pc3d-drawing .pc3d-sidebar,
 body.pc3d-drawing .pc3d-bottom-dock {
   opacity: 0.12 !important;
   pointer-events: none !important;
 }
+.pc3d-top-bar {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  left: 8px;
+  right: 8px;
+  z-index: 420;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
 .pc3d-capsule {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -2443,18 +2459,13 @@ body.pc3d-drawing .pc3d-bottom-dock {
   backdrop-filter: blur(26px) saturate(160%);
   -webkit-backdrop-filter: blur(26px) saturate(160%);
   box-shadow: var(--elev);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.pc3d-top-left {
-  position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 8px);
-  left: 8px;
-  z-index: 420;
-}
-.pc3d-top-right {
-  position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 8px);
-  right: 8px;
-  z-index: 420;
+.pc3d-capsule::-webkit-scrollbar { display: none; }
+.pc3d-top-bar .pc3d-capsule {
+  max-width: calc(50% - 4px);
 }
 .pc3d-btn {
   width: 34px;
@@ -2523,8 +2534,7 @@ body.pc3d-drawing .pc3d-bottom-dock {
 
 /* Tablet & Desktop (>= 768px) Spacious HUD */
 @media (min-width: 768px) {
-  .pc3d-top-left { left: 16px; top: 14px; }
-  .pc3d-top-right { right: 16px; top: 14px; }
+  .pc3d-top-bar { left: 16px; right: 16px; top: 14px; }
   .pc3d-sidebar { left: 16px !important; }
   .pc3d-bottom-dock { bottom: 18px !important; }
   .pc3d-capsule { padding: 6px 10px; gap: 6px; }
@@ -2545,7 +2555,7 @@ body.pc3d-drawing .pc3d-bottom-dock {
 .pc3d-vslider {
   position: relative;
   width: 34px;
-  height: 124px;
+  height: clamp(68px, 22vh, 128px);
   border-radius: 999px;
   background: var(--pan);
   border: 1px solid var(--bdr);
@@ -2899,7 +2909,7 @@ var APP_BUILD='spetchbook-v162';
 <div id="cc"></div>
 
 <!-- ProCraft 3D Unified UI/UX Shell -->
-<div class="pc3d-top-left">
+<div class="pc3d-top-bar">
   <div class="pc3d-capsule">
     <button class="pc3d-pill-btn" id="pc3d-back" title="Kembali ke Dashboard">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
@@ -2913,9 +2923,7 @@ var APP_BUILD='spetchbook-v162';
     </button>
     <button class="pc3d-pill-btn" id="pc3d-plane" title="Ganti Bidang Gambar (Front/Top/Side)">Front</button>
   </div>
-</div>
 
-<div class="pc3d-top-right">
   <div class="pc3d-capsule">
     <button class="pc3d-btn" id="pc3d-undo" title="Undo">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
@@ -30351,8 +30359,9 @@ animate();
     this.classList.toggle('active', b && b.classList.contains('on'));
   });
   q('pc3d-gizmo').addEventListener('click', function() {
-    var b = q('tc-visb'); if (b) b.click();
-    this.classList.toggle('active');
+    var open = document.body.classList.toggle('pc3d-gizmo-open');
+    this.classList.toggle('active', open);
+    var b = q('tc-visb'); if (b && open) b.click();
   });
   q('pc3d-plane').addEventListener('click', function() {
     var b = q('sb-cyc-plane');
