@@ -4,7 +4,15 @@ import {
   drawProceduralFlower,
   getProceduralBrushPattern
 } from './proceduralAssets';
+import procraftSetsData from './procraftBrushes.json';
 import type { BrushId, BrushPreset, RawInputPoint, StrokePoint, ThumbSettings } from './types';
+
+export interface ProcraftBrushSet {
+  name: string;
+  brushes: BrushPreset[];
+}
+
+export const PROCRAFT_SETS: ProcraftBrushSet[] = procraftSetsData as ProcraftBrushSet[];
 
 export const BRUSH_PRESETS: Record<BrushId, BrushPreset> = {
   inking: {
@@ -152,6 +160,20 @@ export const ZEN_FLOWERS = PROCEDURAL_FLOWERS.map((f) => ({
   name: f.name,
   url: f.id
 }));
+
+export const ALL_BRUSH_PRESETS: Record<BrushId, BrushPreset> = (() => {
+  const map: Record<string, BrushPreset> = { ...BRUSH_PRESETS };
+  for (const s of PROCRAFT_SETS) {
+    for (const b of s.brushes) {
+      map[b.id] = b;
+    }
+  }
+  return map;
+})();
+
+export function getBrushPreset(id: BrushId): BrushPreset {
+  return ALL_BRUSH_PRESETS[id] ?? BRUSH_PRESETS.inking;
+}
 
 export function preloadBrushAssets(): void {
   // Tekstur & bunga kini prosedural (0 KB asset eksternal)

@@ -1,15 +1,4 @@
-export type BrushId =
-  | 'inking'
-  | 'pencil'
-  | 'sumie'
-  | 'acrylic'
-  | 'grit'
-  | 'charcoal'
-  | 'watercolour'
-  | 'marker'
-  | 'monoline'
-  | 'flower'
-  | 'eraser';
+export type BrushId = string;
 
 export interface BrushPreset {
   id: BrushId;

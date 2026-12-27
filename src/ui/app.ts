@@ -16,7 +16,9 @@ import {
 } from '../engine/storage';
 import {
   BRUSH_PRESETS,
+  PROCRAFT_SETS,
   ZEN_FLOWERS,
+  getBrushPreset,
   preloadBrushAssets,
   renderFlowerStroke,
   renderPerfectFreehandStroke
@@ -97,6 +99,8 @@ export class SketchApp {
   private zenSynth = new ZenAmbientSynth();
   private zenMusicEnabled = false;
   private actionsTab: ActionsTab = 'canvas';
+  private activeBrushSetName = 'Pencils';
+  private brushSearchQuery = '';
   private clusterExpanded = true;
 
   private selectionRect: { x: number; y: number; w: number; h: number } | null = null;
@@ -531,7 +535,7 @@ export class SketchApp {
 
   private selectBrush(id: BrushId): void {
     this.activeBrushId = id;
-    const p = BRUSH_PRESETS[id];
+    const p = getBrushPreset(id);
     this.customSize = p.size;
     this.customThinning = p.thinning;
     this.customStreamline = p.streamline;
@@ -541,7 +545,7 @@ export class SketchApp {
   }
 
   private getActivePreset() {
-    const base = BRUSH_PRESETS[this.activeBrushId];
+    const base = getBrushPreset(this.activeBrushId);
     const isSmudge = this.toolMode === 'smudge';
     return {
       ...base,
@@ -811,7 +815,7 @@ export class SketchApp {
     this.scheduleLivePreview(predictedRaw);
 
     if (this.quickShapeTimer) clearTimeout(this.quickShapeTimer);
-    if (!this.quickShapeSnapped && !BRUSH_PRESETS[this.activeBrushId].isFlower) {
+    if (!this.quickShapeSnapped && !getBrushPreset(this.activeBrushId).isFlower) {
       this.quickShapeTimer = window.setTimeout(() => {
         if (!this.isDrawing) return;
         const snapped = detectQuickShape(this.rawStroke);
@@ -1039,12 +1043,31 @@ export class SketchApp {
   }
 
   private renderBrushesSheet(): void {
-    const cards = Object.values(BRUSH_PRESETS)
+    const setNames = ['Core & Zen!', ...PROCRAFT_SETS.map((s) => s.name)];
+    const query = this.brushSearchQuery.trim().toLowerCase();
+
+    const listBrushes = query
+      ? [
+          ...Object.values(BRUSH_PRESETS),
+          ...PROCRAFT_SETS.flatMap((s) => s.brushes)
+        ].filter((b) => b.name.toLowerCase().includes(query))
+      : this.activeBrushSetName === 'Core & Zen!'
+      ? Object.values(BRUSH_PRESETS)
+      : PROCRAFT_SETS.find((s) => s.name === this.activeBrushSetName)?.brushes ?? [];
+
+    const setTabsHtml = setNames
+      .map(
+        (name) =>
+          `<button class="pc-tab ${this.activeBrushSetName === name && !query ? 'active' : ''}" data-bset="${name}" style="white-space:nowrap;flex:0 0 auto">${name}</button>`
+      )
+      .join('');
+
+    const cards = listBrushes
       .map(
         (b) => `
       <button class="brush-card ${b.id === this.activeBrushId ? 'active' : ''}" data-brush="${b.id}">
         <div>${b.name}</div>
-        <div style="font-size:11px;opacity:0.75;margin-top:3px">${b.isFlower ? 'Procedural Zen' : b.textureUrl ? 'Procedural Grain' : `Thinning ${Math.round(b.thinning * 100)}%`}</div>
+        <div style="font-size:11px;opacity:0.75;margin-top:3px">${b.isFlower ? 'Procedural Zen' : b.textureUrl ? 'Procedural Grain' : `Size ${b.size} • Thin ${Math.round(b.thinning * 100)}%`}</div>
       </button>`
       )
       .join('');
@@ -1063,10 +1086,12 @@ export class SketchApp {
     this.sheetPanelEl.innerHTML = `
       <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Brush Library & Studio</h3>
+        <h3 class="sheet-title">Brush Library (405 Kuas • 38 Set)</h3>
         <button class="pc-round-btn" id="close-sheet">✓</button>
       </div>
-      <div class="grid-brushes">${cards}</div>
+      <input type="text" id="brush-search" value="${this.brushSearchQuery}" placeholder="Cari kuas (mis. Pangolin, Soft, Ink, Charcoal)..." style="width:100%;padding:8px 12px;border-radius:12px;border:none;background:var(--pc-field);color:var(--pc-title);font-size:13px;margin-bottom:10px" />
+      <div class="pc-tabs" style="margin-bottom:10px">${setTabsHtml}</div>
+      <div class="grid-brushes" style="max-height:210px;overflow-y:auto">${cards || '<div style="grid-column:span 2;text-align:center;color:var(--pc-row-text);padding:16px">Tidak ditemukan</div>'}</div>
       ${flowerRow}
       <div class="pc-card-group" style="margin-top:12px">
         <div class="setting-row"><span>Thinning (Tebal-Tipis)</span><input type="range" id="st-thin" min="0" max="1" step="0.05" value="${this.customThinning}" /></div>
@@ -1075,6 +1100,23 @@ export class SketchApp {
       </div>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    const searchEl = this.getEl('brush-search') as HTMLInputElement;
+    searchEl.addEventListener('input', () => {
+      this.brushSearchQuery = searchEl.value;
+      this.renderBrushesSheet();
+      const nextSearch = document.getElementById('brush-search') as HTMLInputElement | null;
+      if (nextSearch) {
+        nextSearch.focus();
+        nextSearch.setSelectionRange(nextSearch.value.length, nextSearch.value.length);
+      }
+    });
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-bset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.brushSearchQuery = '';
+        this.activeBrushSetName = btn.dataset.bset!;
+        this.renderBrushesSheet();
+      });
+    });
     (this.getEl('st-thin') as HTMLInputElement).addEventListener('input', (e) => {
       this.customThinning = Number((e.target as HTMLInputElement).value);
     });
@@ -1888,7 +1930,7 @@ export class SketchApp {
     );
 
     for (const rec of this.recordedStrokes) {
-      const preset = { ...BRUSH_PRESETS[rec.brushId], size: rec.size };
+      const preset = { ...getBrushPreset(rec.brushId), size: rec.size };
       const symStrokes = this.expandSymmetryPoints(rec.points, rec.symmetry);
       for (const pts of symStrokes) {
         if (rec.flowerUrl) {
