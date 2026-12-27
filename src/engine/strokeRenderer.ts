@@ -579,7 +579,8 @@ function renderStampStroke(
   samples: NormalizedSample[],
   preset: BrushPreset,
   color: string,
-  engine: Exclude<BrushEngineKind, 'ink' | 'sumie'>
+  engine: Exclude<BrushEngineKind, 'ink' | 'sumie'>,
+  isLast: boolean
 ): void {
   if (samples.length === 0) return;
 
@@ -651,7 +652,7 @@ function renderStampStroke(
   let carryG = baseG;
   let carryB = baseB;
 
-  if (wetMix > 0.02 && wasm && bw <= 1024 && bh <= 1024) {
+  if (isLast && wetMix > 0.02 && wasm && bw <= 1024 && bh <= 1024) {
     try {
       const m = ctx.getTransform();
       // Hanya sampling jika transformasi mendekati 1:1 world-to-canvas untuk akurasi & kecepatan
@@ -867,12 +868,14 @@ function renderStampStroke(
   drawCtx.restore();
 
   if (buf) {
-    if (engine === 'pencil' && grainDepth > 0.05) {
-      const avgP =
-        samples.reduce((acc, s) => acc + s.pressure, 0) / Math.max(1, samples.length);
-      applyPencilGraphiteToothToBuffer(buf.ctx, bx, by, grainDepth, avgP);
-    } else if (grainDepth > 0.05) {
-      applyWorldGrainToBuffer(buf.ctx, bx, by, grainDepth);
+    if (isLast) {
+      if (engine === 'pencil' && grainDepth > 0.05) {
+        const avgP =
+          samples.reduce((acc, s) => acc + s.pressure, 0) / Math.max(1, samples.length);
+        applyPencilGraphiteToothToBuffer(buf.ctx, bx, by, grainDepth, avgP);
+      } else if (grainDepth > 0.05) {
+        applyWorldGrainToBuffer(buf.ctx, bx, by, grainDepth);
+      }
     }
     ctx.save();
     if (engine === 'marker') {
@@ -908,7 +911,7 @@ export function renderPerfectFreehandStroke(
   const engine: BrushEngineKind = preset.isEraser ? 'ink' : (preset.engine ?? 'ink');
 
   if (engine !== 'ink' && engine !== 'sumie') {
-    renderStampStroke(ctx, samples, preset, color, engine);
+    renderStampStroke(ctx, samples, preset, color, engine, isLast);
     return;
   }
 
@@ -952,7 +955,7 @@ export function renderPerfectFreehandStroke(
 
   if (outline.length === 0) return;
 
-  const bleedAmt = preset.isEraser ? 0 : (preset.inkBleed ?? 0);
+  const bleedAmt = !isLast || preset.isEraser ? 0 : (preset.inkBleed ?? 0);
   let bx = 0;
   let by = 0;
   let inkBuf: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;

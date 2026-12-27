@@ -357,8 +357,8 @@ export class SketchApp {
       canvas.height = Math.round(this.logicalH * this.layers.dpr);
     }
 
-    const dCtx = this.displayCanvas.getContext('2d');
-    const pCtx = this.previewCanvas.getContext('2d');
+    const dCtx = this.displayCanvas.getContext('2d', { alpha: false, desynchronized: true });
+    const pCtx = this.previewCanvas.getContext('2d', { desynchronized: true });
     const gCtx = this.guidesCanvas.getContext('2d');
     if (!dCtx || !pCtx || !gCtx) throw new Error('Canvas 2D tidak didukung');
     this.displayCtx = dCtx;
