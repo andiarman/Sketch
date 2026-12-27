@@ -39,6 +39,9 @@ export interface BrushPreset {
   dualEngine?: BrushEngineKind;
   pressureCurve?: [number, number, number];
   chiselAngle?: number;
+  nibAngle?: number;
+  nibFlatness?: number;
+  inkBleed?: number;
   previewSize?: number;
   previewPressureMin?: number;
   previewPressureScale?: number;

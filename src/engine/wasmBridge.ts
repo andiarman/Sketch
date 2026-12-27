@@ -35,6 +35,14 @@ interface SketchWasmExports {
     depth01: number,
     pressure01: number
   ): void;
+  apply_ink_bleed_rgba(
+    ptr: number,
+    width: number,
+    height: number,
+    originX: number,
+    originY: number,
+    bleed01: number
+  ): void;
   wet_mix_sample_rgba(
     ptr: number,
     width: number,

@@ -439,6 +439,73 @@ pub extern "C" fn apply_pencil_graphite_tooth_rgba(
     }
 }
 
+/// 2026 Capillary Ink Bleed & Feathering along paper cellulose fibers:
+/// Expands/feathers ink edge pixels anisotropically using GRAIN_256 fiber channels.
+#[no_mangle]
+pub extern "C" fn apply_ink_bleed_rgba(
+    ptr: *mut u8,
+    width: i32,
+    height: i32,
+    origin_x: i32,
+    origin_y: i32,
+    bleed01: f32,
+) {
+    if width <= 2 || height <= 2 || bleed01 <= 0.01 {
+        return;
+    }
+    ensure_grain_256();
+    let w = width as usize;
+    let h = height as usize;
+    let total = w * h * 4;
+    let buf = unsafe { slice::from_raw_parts_mut(ptr, total) };
+    let b = bleed01.clamp(0.0, 1.0);
+
+    unsafe {
+        for y in 1..(h - 1) {
+            let gy = ((origin_y + y as i32) & 255) as usize;
+            let g_row = gy * 256;
+            let row = y * w;
+            for x in 1..(w - 1) {
+                let idx = (row + x) * 4;
+                let a = buf[idx + 3];
+                let gx = ((origin_x + x as i32) & 255) as usize;
+                let fiber = GRAIN_256[g_row + gx] as f32 / 255.0;
+
+                if a == 0 {
+                    // Capillary wicking: pull ink from solid neighbor into high-fiber channels
+                    if fiber > 0.56 {
+                        let na = buf[((row + x - 1) * 4) + 3]
+                            .max(buf[((row + x + 1) * 4) + 3])
+                            .max(buf[(((y - 1) * w + x) * 4) + 3])
+                            .max(buf[(((y + 1) * w + x) * 4) + 3]);
+                        if na > 80 {
+                            // Copy RGB from whichever neighbor has ink (center-left/right/up/down)
+                            let src = if buf[((row + x - 1) * 4) + 3] == na {
+                                (row + x - 1) * 4
+                            } else if buf[((row + x + 1) * 4) + 3] == na {
+                                (row + x + 1) * 4
+                            } else if buf[(((y - 1) * w + x) * 4) + 3] == na {
+                                ((y - 1) * w + x) * 4
+                            } else {
+                                ((y + 1) * w + x) * 4
+                            };
+                            buf[idx] = buf[src];
+                            buf[idx + 1] = buf[src + 1];
+                            buf[idx + 2] = buf[src + 2];
+                            let wick = ((fiber - 0.56) / 0.44) * b * 0.78;
+                            buf[idx + 3] = ((na as f32) * wick).clamp(0.0, 220.0) as u8;
+                        }
+                    }
+                } else if a < 245 {
+                    // Modulate anti-aliased edge by paper fiber tooth
+                    let edge_mod = 1.0 - b * 0.45 * (1.0 - fiber);
+                    buf[idx + 3] = ((a as f32) * edge_mod).clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn wet_mix_sample_rgba(
     ptr: *const u8,

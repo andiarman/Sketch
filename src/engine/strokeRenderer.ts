@@ -1,6 +1,7 @@
 import { getStroke } from 'perfect-freehand';
 import {
   PROCEDURAL_FLOWERS,
+  applyInkBleedToBuffer,
   applyPencilGraphiteToothToBuffer,
   applyWorldGrainToBuffer,
   drawProceduralFlower,
@@ -86,9 +87,12 @@ function inferEngineForSet(setName: string, b: BrushPreset): BrushEngineKind {
     n.includes('rusted') ||
     n.includes('grit') ||
     n.includes('noise') ||
-    n.includes('skin')
+    n.includes('skin') ||
+    n.includes('chalk') ||
+    n.includes('shale')
   )
     return 'charcoal';
+  if (n.includes('marker')) return 'marker';
 
   switch (setName) {
     case 'Pencils':
@@ -205,11 +209,32 @@ export const PROCRAFT_SETS: ProcraftBrushSet[] = (procraftSetsData as ProcraftBr
         engine === 'oil' || engine === 'watercolor' || engine === 'pastel' || engine === 'gouache';
       const hasGrain =
         engine === 'pencil' || engine === 'charcoal' || engine === 'pastel' || engine === 'watercolor';
+      const ln = b.name.toLowerCase();
+      const hasBleed =
+        (engine === 'ink' || engine === 'sumie') &&
+        (ln.includes('bleed') ||
+          ln.includes('dry ink') ||
+          ln.includes('blotch') ||
+          ln.includes('treacle') ||
+          b.textureUrl === 'grit');
+      const isCalligraphic =
+        (engine === 'ink' || engine === 'sumie') &&
+        (set.name === 'Calligraphy' ||
+          set.name === 'Lettering' ||
+          ln.includes('script') ||
+          ln.includes('caslon') ||
+          ln.includes('studio') ||
+          ln.includes('copper') ||
+          ln.includes('tundra') ||
+          ln.includes('brush pen'));
       return {
         ...b,
         engine,
         grainDepth: b.grainDepth ?? (hasGrain ? (engine === 'watercolor' ? 0.32 : 0.58) : 0),
         wetMix: b.wetMix ?? (engine === 'oil' ? 0.28 : engine === 'watercolor' ? 0.22 : 0),
+        inkBleed: b.inkBleed ?? (hasBleed ? 0.65 : 0),
+        nibAngle: b.nibAngle ?? (isCalligraphic ? 0.66 : 0),
+        nibFlatness: b.nibFlatness ?? (isCalligraphic ? 0.42 : 0),
         hueJitter: b.hueJitter ?? (isPainterly ? 6 : 0),
         brightnessJitter: b.brightnessJitter ?? (isPainterly ? 0.06 : 0),
         dualEngine:
@@ -234,7 +259,9 @@ export const BRUSH_PRESETS: Record<BrushId, BrushPreset> = {
     velocityScale: 2.2,
     minOpacity: 0.94,
     maxOpacity: 1.0,
-    streamline: 0.52
+    streamline: 0.52,
+    nibAngle: 0.66,
+    nibFlatness: 0.36
   },
   pencil: {
     id: 'pencil',
@@ -264,7 +291,8 @@ export const BRUSH_PRESETS: Record<BrushId, BrushPreset> = {
     velocityScale: 1.8,
     minOpacity: 0.75,
     maxOpacity: 1.0,
-    streamline: 0.58
+    streamline: 0.58,
+    inkBleed: 0.45
   },
   acrylic: {
     id: 'acrylic',
@@ -885,15 +913,26 @@ export function renderPerfectFreehandStroke(
   }
 
   let avgTiltBoost = 0;
-  const inputPts = samples.map((s) => {
+  const nibFlat = preset.nibFlatness ?? 0;
+  const nibAng = preset.nibAngle ?? 0.66;
+  const inputPts = samples.map((s, idx) => {
     avgTiltBoost += s.tiltFactor;
-    return [s.x, s.y, s.pressure];
+    let p = s.pressure;
+    if (nibFlat > 0.02 && samples.length > 1) {
+      const prev = samples[Math.max(0, idx - 1)];
+      const next = samples[Math.min(samples.length - 1, idx + 1)];
+      const strokeAng = Math.atan2(next.y - prev.y, next.x - prev.x);
+      // Anisotropic nib swell: wide perpendicular to nib edge, thin parallel
+      const aniso = 0.68 + nibFlat * Math.abs(Math.sin(strokeAng - nibAng));
+      p = Math.max(0.05, Math.min(1, p * aniso));
+    }
+    return [s.x, s.y, p];
   });
   avgTiltBoost = samples.length > 0 ? avgTiltBoost / samples.length : 0;
 
   const outline = getStroke(inputPts, {
     size: preset.size * (1 + avgTiltBoost * 0.5),
-    thinning: preset.thinning,
+    thinning: nibFlat > 0.02 ? Math.max(0.35, preset.thinning) : preset.thinning,
     smoothing: 0.62,
     streamline: preset.streamline,
     easing: (t) => t * (2 - t),
@@ -913,40 +952,69 @@ export function renderPerfectFreehandStroke(
 
   if (outline.length === 0) return;
 
-  ctx.save();
-  if (preset.isEraser) {
-    ctx.globalCompositeOperation = 'destination-out';
-    ctx.fillStyle = '#000000';
-  } else if (preset.textureUrl === 'acrylic' || preset.textureUrl === 'grit') {
-    ctx.fillStyle = getProceduralBrushPattern(ctx, preset.textureUrl, color) ?? color;
-  } else {
-    ctx.fillStyle = color;
+  const bleedAmt = preset.isEraser ? 0 : (preset.inkBleed ?? 0);
+  let bx = 0;
+  let by = 0;
+  let inkBuf: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
+  if (bleedAmt > 0.02) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const [ox, oy] of outline) {
+      if (ox < minX) minX = ox;
+      if (oy < minY) minY = oy;
+      if (ox > maxX) maxX = ox;
+      if (oy > maxY) maxY = oy;
+    }
+    const pad = Math.max(10, preset.size);
+    bx = Math.floor(minX - pad);
+    by = Math.floor(minY - pad);
+    const bw = Math.ceil(maxX - minX + pad * 2);
+    const bh = Math.ceil(maxY - minY + pad * 2);
+    if (bw <= 2048 && bh <= 2048) {
+      inkBuf = getStrokeBuffer(bw, bh);
+    }
   }
-  ctx.globalAlpha = preset.maxOpacity;
 
-  ctx.beginPath();
+  const target = inkBuf ? inkBuf.ctx : ctx;
+  target.save();
+  if (inkBuf) {
+    target.translate(-bx, -by);
+  }
+  if (preset.isEraser) {
+    target.globalCompositeOperation = 'destination-out';
+    target.fillStyle = '#000000';
+  } else if (preset.textureUrl === 'acrylic' || preset.textureUrl === 'grit') {
+    target.fillStyle = getProceduralBrushPattern(target, preset.textureUrl, color) ?? color;
+  } else {
+    target.fillStyle = color;
+  }
+  target.globalAlpha = preset.maxOpacity;
+
+  target.beginPath();
   const len = outline.length;
   let [x0, y0] = outline[0];
   let [x1, y1] = outline[1] ?? outline[0];
-  ctx.moveTo(x0, y0);
+  target.moveTo(x0, y0);
 
   for (let i = 1; i < len; i++) {
     [x0, y0] = outline[i];
     [x1, y1] = outline[(i + 1) % len];
-    ctx.quadraticCurveTo(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
+    target.quadraticCurveTo(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
   }
 
-  ctx.closePath();
-  ctx.fill();
+  target.closePath();
+  target.fill();
 
   if (engine === 'sumie' && !preset.isEraser && samples.length > 2) {
-    ctx.strokeStyle = color;
-    ctx.lineCap = 'round';
+    target.strokeStyle = color;
+    target.lineCap = 'round';
     for (let b = -2; b <= 2; b++) {
       if (b === 0) continue;
-      ctx.globalAlpha = preset.maxOpacity * (0.22 + (2 - Math.abs(b)) * 0.08);
-      ctx.lineWidth = Math.max(0.8, preset.size * 0.09);
-      ctx.beginPath();
+      target.globalAlpha = preset.maxOpacity * (0.22 + (2 - Math.abs(b)) * 0.08);
+      target.lineWidth = Math.max(0.8, preset.size * 0.09);
+      target.beginPath();
       for (let i = 1; i < samples.length; i++) {
         const p0 = samples[i - 1];
         const p1 = samples[i];
@@ -954,10 +1022,10 @@ export function renderPerfectFreehandStroke(
         const offset = b * preset.size * 0.14 * (0.4 + p1.pressure * 0.6);
         const ox = Math.cos(ang) * offset;
         const oy = Math.sin(ang) * offset;
-        if (i === 1) ctx.moveTo(p0.x + ox, p0.y + oy);
-        ctx.lineTo(p1.x + ox, p1.y + oy);
+        if (i === 1) target.moveTo(p0.x + ox, p0.y + oy);
+        target.lineTo(p1.x + ox, p1.y + oy);
       }
-      ctx.stroke();
+      target.stroke();
     }
   }
 
@@ -976,13 +1044,20 @@ export function renderPerfectFreehandStroke(
         const ang = rand() * Math.PI * 2;
         const dist = rand() * spread;
         const r = Math.max(0.6, preset.size * (0.06 + rand() * 0.16));
-        ctx.globalAlpha = preset.maxOpacity * (0.25 + rand() * 0.55);
-        ctx.beginPath();
-        ctx.arc(rp.x + Math.cos(ang) * dist, rp.y + Math.sin(ang) * dist, r, 0, Math.PI * 2);
-        ctx.fill();
+        target.globalAlpha = preset.maxOpacity * (0.25 + rand() * 0.55);
+        target.beginPath();
+        target.arc(rp.x + Math.cos(ang) * dist, rp.y + Math.sin(ang) * dist, r, 0, Math.PI * 2);
+        target.fill();
       }
     }
   }
 
-  ctx.restore();
+  target.restore();
+
+  if (inkBuf) {
+    applyInkBleedToBuffer(inkBuf.ctx, bx, by, bleedAmt);
+    ctx.save();
+    ctx.drawImage(inkBuf.canvas, bx, by);
+    ctx.restore();
+  }
 }
