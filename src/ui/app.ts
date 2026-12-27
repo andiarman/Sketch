@@ -10,12 +10,9 @@ import {
   blobToImage,
   canvasToBlob,
   deleteSketchFromDB,
-  getDeviceLabel,
-  getOrCreateDeviceId,
   listSketchesFromDB,
   loadSketchFromDB,
-  saveSketchToDB,
-  setDeviceLabel
+  saveSketchToDB
 } from '../engine/storage';
 import {
   connectAndReceiveProject,
@@ -1817,50 +1814,24 @@ export class SketchApp {
               ${thumbUrl ? `<img src="${thumbUrl}" alt="${item.title}" />` : '<span style="color:#999;font-size:12px">Empty</span>'}
             </div>
             <div class="gallery-name">${item.title}</div>
-            <div class="gallery-meta">
-              ${item.layers.length} layers •
-              <span data-send-id="${item.id}" style="color:var(--pc-accent);font-weight:600">Kirim</span> •
-              <span data-del-id="${item.id}" style="color:var(--pc-danger)">Delete</span>
-            </div>
+            <div class="gallery-meta">${item.layers.length} layers</div>
           </div>
         `;
       })
     );
 
-    const deviceId = getOrCreateDeviceId();
-    const deviceLabel = getDeviceLabel();
-
     this.galleryScreenEl.innerHTML = `
       <div class="gallery-header">
-        <div>
-          <div class="gallery-wordmark">Sketch</div>
-          <div class="gallery-device-badge" id="gal-device-badge" title="Klik untuk ubah nama device">
-            📱 <span id="gal-device-name">${deviceLabel}</span> • <code>${deviceId}</code> • Penyimpanan Terpisah (${list.length})
-          </div>
-        </div>
+        <div class="gallery-wordmark">Sketch</div>
         <div style="display:flex;gap:8px;align-items:center">
-          <button class="pc-pill-btn" id="gal-receive" title="Terima Canvas dari Kode Unik">📲 Terima</button>
           <button class="pc-round-btn" id="gal-new" title="New Canvas">+</button>
           <button class="pc-round-btn" id="gal-close" title="Back">✕</button>
         </div>
       </div>
-      <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px">Belum ada karya di device ini. Tekan <b>+</b> untuk menggambar atau <b>📲 Terima</b> untuk memindahkan canvas dari device lain.</div>'}</div>
+      <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div id="gal-empty-state" style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px;cursor:pointer">Belum ada karya. Tekan <b>+</b> untuk menggambar, atau klik & tahan di sini untuk menerima canvas.</div>'}</div>
       <div class="xfer-modal-backdrop" id="xfer-modal"></div>
     `;
     this.galleryScreenEl.classList.add('open');
-
-    this.getEl('gal-device-badge').addEventListener('click', () => {
-      const next = window.prompt('Nama device ini (untuk identifikasi transfer):', getDeviceLabel());
-      if (next && next.trim()) {
-        setDeviceLabel(next);
-        const nameEl = document.getElementById('gal-device-name');
-        if (nameEl) nameEl.textContent = getDeviceLabel();
-      }
-    });
-
-    this.getEl('gal-receive').addEventListener('click', () => {
-      this.openReceiveTransferModal();
-    });
 
     this.getEl('gal-close').addEventListener('click', () => {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#canvas=${encodeURIComponent(this.currentProjectId)}`);
@@ -1879,24 +1850,86 @@ export class SketchApp {
       this.showToast(`Created ${this.currentProjectTitle}`);
     });
 
-    this.galleryScreenEl.querySelectorAll<HTMLElement>('[data-send-id]').forEach((sendBtn) => {
-      sendBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        void this.openSendTransferModal(sendBtn.dataset.sendId!);
+    const emptyEl = document.getElementById('gal-empty-state');
+    if (emptyEl) {
+      let emptyTimer: number | null = null;
+      emptyEl.addEventListener('pointerdown', () => {
+        emptyTimer = window.setTimeout(() => {
+          this.openReceiveTransferModal();
+        }, 450);
       });
-    });
-
-    this.galleryScreenEl.querySelectorAll<HTMLElement>('[data-del-id]').forEach((del) => {
-      del.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        await deleteSketchFromDB(del.dataset.delId!);
-        void this.openGalleryScreen(false);
+      const cancelEmpty = () => {
+        if (emptyTimer !== null) {
+          clearTimeout(emptyTimer);
+          emptyTimer = null;
+        }
+      };
+      emptyEl.addEventListener('pointerup', cancelEmpty);
+      emptyEl.addEventListener('pointercancel', cancelEmpty);
+      emptyEl.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        this.openReceiveTransferModal();
       });
-    });
+    }
 
     this.galleryScreenEl.querySelectorAll<HTMLElement>('[data-open-id]').forEach((card) => {
-      card.addEventListener('click', async () => {
-        const id = card.dataset.openId!;
+      const id = card.dataset.openId!;
+      const itemMeta = list.find((it) => it.id === id);
+      let holdTimer: number | null = null;
+      let holdTriggered = false;
+      let startX = 0;
+      let startY = 0;
+
+      const cancelHold = () => {
+        if (holdTimer !== null) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+      };
+
+      card.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        holdTriggered = false;
+        startX = e.clientX;
+        startY = e.clientY;
+        cancelHold();
+        holdTimer = window.setTimeout(() => {
+          holdTriggered = true;
+          this.openArtboardActionMenu(
+            id,
+            itemMeta?.title || 'Artwork',
+            itemMeta?.layers.length || 1
+          );
+        }, 450);
+      });
+
+      card.addEventListener('pointermove', (e) => {
+        if (holdTimer !== null && Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+          cancelHold();
+        }
+      });
+
+      card.addEventListener('pointerup', cancelHold);
+      card.addEventListener('pointercancel', cancelHold);
+      card.addEventListener('pointerleave', cancelHold);
+
+      card.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        cancelHold();
+        holdTriggered = true;
+        this.openArtboardActionMenu(
+          id,
+          itemMeta?.title || 'Artwork',
+          itemMeta?.layers.length || 1
+        );
+      });
+
+      card.addEventListener('click', async (e) => {
+        if (holdTriggered) {
+          e.preventDefault();
+          holdTriggered = false;
+          return;
+        }
         this.currentProjectId = id;
         this.layers = new LayerManager(this.logicalW, this.logicalH);
         this.transform = { scale: 1, tx: 0, ty: 0 };
@@ -1906,6 +1939,54 @@ export class SketchApp {
         this.updateTopBarState();
         this.galleryScreenEl.classList.remove('open');
       });
+    });
+  }
+
+  private openArtboardActionMenu(projectId: string, title: string, layerCount: number): void {
+    const modal = document.getElementById('xfer-modal');
+    if (!modal) return;
+
+    const closeMenu = () => {
+      modal.classList.remove('open');
+      modal.innerHTML = '';
+    };
+
+    modal.innerHTML = `
+      <div class="xfer-card xfer-action-card">
+        <div class="xfer-header">
+          <div>
+            <div class="xfer-title">${title}</div>
+            <div class="xfer-sub">${layerCount} layers</div>
+          </div>
+          <button class="pc-round-btn" id="art-act-close">✕</button>
+        </div>
+        <div class="xfer-action-list">
+          <button class="pc-pill-btn xfer-action-btn" id="art-act-send">📤 Kirim</button>
+          <button class="pc-pill-btn xfer-action-btn" id="art-act-recv">📲 Terima</button>
+          <button class="pc-pill-btn xfer-action-btn xfer-danger-btn" id="art-act-del">🗑️ Delete</button>
+        </div>
+      </div>
+    `;
+    modal.classList.add('open');
+
+    modal.addEventListener(
+      'click',
+      (e) => {
+        if (e.target === modal) closeMenu();
+      },
+      { once: true }
+    );
+    document.getElementById('art-act-close')?.addEventListener('click', closeMenu);
+    document.getElementById('art-act-send')?.addEventListener('click', () => {
+      void this.openSendTransferModal(projectId);
+    });
+    document.getElementById('art-act-recv')?.addEventListener('click', () => {
+      this.openReceiveTransferModal();
+    });
+    document.getElementById('art-act-del')?.addEventListener('click', async () => {
+      await deleteSketchFromDB(projectId);
+      closeMenu();
+      void this.openGalleryScreen(false);
     });
   }
 

@@ -1015,6 +1015,34 @@ body.right-handed .pc-drag-card {
   line-height: 1.4;
 }
 
+.gallery-card {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.xfer-action-card {
+  max-width: 310px;
+}
+
+.xfer-action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.xfer-action-btn {
+  width: 100%;
+  height: 44px;
+  border-radius: 12px;
+  justify-content: center;
+  font-size: 14px;
+}
+
+.xfer-danger-btn {
+  color: var(--pc-danger);
+}
+
 /* ============================================================================
    Responsive UI Scaling for iPad / Tablet (>= 768px) & Laptop / Desktop (>= 1024px)
    Phone (< 768px) remains completely unchanged.
