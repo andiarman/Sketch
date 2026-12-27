@@ -41,8 +41,9 @@ function getStrokeBuffer(w: number, h: number): {
     strokeBufCtx = strokeBufCanvas.getContext('2d', { willReadFrequently: true });
   }
   if (!strokeBufCtx) return null;
-  const cw = Math.max(1, Math.min(2048, Math.ceil(w)));
-  const ch = Math.max(1, Math.min(2048, Math.ceil(h)));
+  const maxBuf = typeof window !== 'undefined' && window.innerWidth < 900 ? 1024 : 2048;
+  const cw = Math.max(1, Math.min(maxBuf, Math.ceil(w)));
+  const ch = Math.max(1, Math.min(maxBuf, Math.ceil(h)));
   if (strokeBufCanvas.width !== cw || strokeBufCanvas.height !== ch) {
     strokeBufCanvas.width = cw;
     strokeBufCanvas.height = ch;
@@ -717,15 +718,14 @@ function renderStampStroke(
   let carryG = baseG;
   let carryB = baseB;
 
-  if (isLast && wetMix > 0.02 && wasm && bw <= 1024 && bh <= 1024) {
+  if (isLast && renderScale >= 0.45 && wetMix > 0.02 && wasm && bw <= 1024 && bh <= 1024) {
     try {
       const m = ctx.getTransform();
-      // Hanya sampling jika transformasi mendekati 1:1 world-to-canvas untuk akurasi & kecepatan
       const sx = Math.max(0, Math.floor(bx * m.a + m.e));
       const sy = Math.max(0, Math.floor(by * m.d + m.f));
       const sw = Math.min(ctx.canvas.width - sx, Math.ceil(bw * m.a));
       const sh = Math.min(ctx.canvas.height - sy, Math.ceil(bh * m.d));
-      if (sw > 4 && sh > 4) {
+      if (sw > 4 && sh > 4 && sw <= 1024 && sh <= 1024) {
         const snap = ctx.getImageData(sx, sy, sw, sh);
         underPtr = wasm.alloc_pixel_buf(snap.data.length);
         new Uint8ClampedArray(wasm.memory.buffer, underPtr, snap.data.length).set(snap.data);

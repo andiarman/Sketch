@@ -107,6 +107,11 @@ export class LayerManager {
     this.layerCaches.clear();
   }
 
+  private strokeBitmapCache = new WeakMap<
+    VectorStrokeItem,
+    { canvas: HTMLCanvasElement; bx: number; by: number; bw: number; bh: number }
+  >();
+
   invalidateLayerCache(layerId?: string): void {
     if (!layerId) {
       this.layerCaches.clear();
@@ -788,6 +793,43 @@ export class LayerManager {
           const strokePts = computeStrokePoints(item.points, item.preset, this.pressureMode);
           renderFlowerStroke(ctx, strokePts, item.flowerId);
         } else {
+          const eng = item.preset.isEraser ? 'ink' : (item.preset.engine ?? 'ink');
+          const canCacheBitmap =
+            eng !== 'ink' &&
+            eng !== 'sumie' &&
+            !(item.preset.wetMix && item.preset.wetMix > 0.02);
+          if (canCacheBitmap) {
+            let cached = this.strokeBitmapCache.get(item);
+            if (!cached) {
+              const bw = Math.ceil(item.bbox.maxX - item.bbox.minX);
+              const bh = Math.ceil(item.bbox.maxY - item.bbox.minY);
+              if (bw > 2 && bh > 2 && bw <= 1024 && bh <= 1024) {
+                const off = document.createElement('canvas');
+                off.width = bw;
+                off.height = bh;
+                const offCtx = off.getContext('2d');
+                if (offCtx) {
+                  offCtx.translate(-item.bbox.minX, -item.bbox.minY);
+                  renderPerfectFreehandStroke(
+                    offCtx,
+                    item.points,
+                    item.preset,
+                    item.color,
+                    this.pressureMode,
+                    true,
+                    1
+                  );
+                  cached = { canvas: off, bx: item.bbox.minX, by: item.bbox.minY, bw, bh };
+                  this.strokeBitmapCache.set(item, cached);
+                }
+              }
+            }
+            if (cached) {
+              ctx.drawImage(cached.canvas, cached.bx, cached.by, cached.bw, cached.bh);
+              ctx.restore();
+              continue;
+            }
+          }
           renderPerfectFreehandStroke(
             ctx,
             item.points,
