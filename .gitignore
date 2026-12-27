@@ -1,0 +1,22 @@
+node_modules/
+dist/
+.DS_Store
+*.local
+*.log
+*.tmp
+
+# Cegah file biner berat masuk ke GitHub agar repo tetap ultra-ringan selamanya
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.mp3
+*.m4a
+*.wav
+*.mp4
+*.psd
+*.zip
+*.swatches
+*.brush
+*.brushset

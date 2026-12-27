@@ -1,0 +1,106 @@
+import type { BrushPreset, RawInputPoint, StrokePoint, ThumbSettings } from './types';
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function easeOutQuad(t: number): number {
+  return 1 - (1 - t) * (1 - t);
+}
+
+/**
+ * Menghitung simulasi tekanan ("taste pressure") untuk jari/ibu jari tanpa stylus:
+ * 1. Velocity-based: gerak cepat -> garis tipis, gerak pelan -> garis tebal.
+ * 2. Contact area fusion: jika digitizer Android melaporkan width/height > 1 CSS px,
+ *    luas sentuhan digabungkan dengan velocity (35% area + 65% velocity).
+ * 3. Easing + smoothing antar titik + taper awal/akhir.
+ */
+export function computeStrokePoints(
+  rawPoints: RawInputPoint[],
+  preset: BrushPreset,
+  pressureMode: ThumbSettings['pressureMode']
+): StrokePoint[] {
+  if (rawPoints.length === 0) return [];
+
+  const out: StrokePoint[] = [];
+  const baseRadius = preset.size * 0.5;
+  let prevPressure = 0.55;
+
+  // Hitung panjang total lintasan untuk taperStart & taperEnd
+  const cumDist: number[] = [0];
+  for (let i = 1; i < rawPoints.length; i++) {
+    const dx = rawPoints[i].x - rawPoints[i - 1].x;
+    const dy = rawPoints[i].y - rawPoints[i - 1].y;
+    cumDist.push(cumDist[i - 1] + Math.hypot(dx, dy));
+  }
+  const totalDist = cumDist[cumDist.length - 1];
+
+  for (let i = 0; i < rawPoints.length; i++) {
+    const p = rawPoints[i];
+    let velocityPressure = 0.65;
+
+    if (i > 0) {
+      const prev = rawPoints[i - 1];
+      const dist = Math.hypot(p.x - prev.x, p.y - prev.y);
+      const dt = Math.max(p.timeStamp - prev.timeStamp, 1.5);
+      // Kecepatan dalam px/ms (pada 240Hz dt ~ 4.16ms)
+      const velocity = dist / dt;
+      const normV = clamp(velocity / preset.velocityScale, 0, 1);
+      // Cepat -> tekanan kecil (tipis), pelan -> tekanan besar (tebal)
+      velocityPressure = 1 - easeOutQuad(normV);
+    }
+
+    // Cek apakah hardware Android Chrome melaporkan luas kontak jari
+    const contactArea = p.width * p.height;
+    const hasAreaData = p.width > 1.5 || p.height > 1.5;
+
+    let rawPressure = velocityPressure;
+    if (pressureMode === 'area' && hasAreaData) {
+      // Luas kontak tipikal jari: ~100 - 1600 sq CSS px
+      rawPressure = clamp((contactArea - 80) / 1400, 0.05, 1);
+    } else if (pressureMode === 'auto' && hasAreaData) {
+      const areaPressure = clamp((contactArea - 80) / 1400, 0.1, 1);
+      rawPressure = velocityPressure * 0.65 + areaPressure * 0.35;
+    }
+
+    // Jika stylus asli terhubung (event.pressure bukan 0.5 default)
+    if (p.pressure > 0 && Math.abs(p.pressure - 0.5) > 0.01) {
+      rawPressure = p.pressure;
+    }
+
+    // Haluskan transisi tekanan agar ketebalan tidak melonjak tiba-tiba
+    const smoothedPressure = prevPressure + (rawPressure - prevPressure) * 0.32;
+    prevPressure = smoothedPressure;
+
+    // Rumus radius variabel
+    let radius = baseRadius * (0.5 + (smoothedPressure - 0.5) * preset.thinning * 1.4);
+    radius = Math.max(0.45, radius);
+
+    // Taper awal & akhir agar ujung goresan meruncing
+    const dStart = cumDist[i];
+    const dEnd = totalDist - cumDist[i];
+
+    if (preset.taperStart > 0 && dStart < preset.taperStart) {
+      const t = clamp(dStart / preset.taperStart, 0.08, 1);
+      radius *= easeOutQuad(t);
+    }
+    if (preset.taperEnd > 0 && totalDist > 6 && dEnd < preset.taperEnd) {
+      const t = clamp(dEnd / preset.taperEnd, 0.05, 1);
+      radius *= easeOutQuad(t);
+    }
+
+    const opacity =
+      preset.minOpacity + (preset.maxOpacity - preset.minOpacity) * smoothedPressure;
+
+    out.push({
+      x: p.x,
+      y: p.y,
+      timeStamp: p.timeStamp,
+      pressure: smoothedPressure,
+      radius,
+      opacity
+    });
+  }
+
+  return out;
+}
