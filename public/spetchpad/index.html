@@ -2414,6 +2414,269 @@ html, body, .btn, button, input, select, #toast {
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
 }
+
+/* Hide legacy Spetchpad bars replaced by ProCraft 3D HUD */
+#topbar, #tc, #btbhide, #bhide, #bprims, #sidecol-uw, #uw-side, #lcl-float-group, #sbar {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+/* ProCraft 3D HUD Layout */
+.pc3d-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: var(--pan);
+  border: 1px solid var(--bdr);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: var(--elev);
+}
+.pc3d-top-left {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  left: 10px;
+  z-index: 420;
+}
+.pc3d-top-right {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  right: 10px;
+  z-index: 420;
+}
+.pc3d-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.12s, background 0.15s, color 0.15s;
+  -webkit-tap-highlight-color: transparent;
+}
+.pc3d-btn:active { transform: scale(0.92); }
+.pc3d-btn.active {
+  background: var(--acc);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 118, 253, 0.38);
+}
+.pc3d-pill-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(var(--ink-r), var(--ink-g), var(--ink-b), 0.10);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.pc3d-pill-btn:active { transform: scale(0.95); }
+
+/* Left Vertical Glass Sliders (matching ProCraft pc-sidebar) */
+.pc3d-sidebar {
+  position: fixed;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 410;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pc3d-vslider {
+  position: relative;
+  width: 34px;
+  height: 124px;
+  border-radius: 999px;
+  background: var(--pan);
+  border: 1px solid var(--bdr);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: var(--elev);
+  touch-action: none;
+  cursor: ns-resize;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.pc3d-vslider-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--acc);
+  opacity: 0.45;
+  pointer-events: none;
+}
+.pc3d-vslider-thumb {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+  pointer-events: none;
+}
+.pc3d-vslider-lbl {
+  position: relative;
+  z-index: 2;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 6px;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+/* Bottom Floating Tool Dock */
+.pc3d-bottom-dock {
+  position: fixed;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 420;
+  max-width: calc(100vw - 20px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pc3d-bottom-dock::-webkit-scrollbar { display: none; }
+.pc3d-color-well {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 0 0 1.5px var(--bdr);
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+
+/* Drag Preview Card */
+.pc3d-drag-card {
+  position: fixed;
+  left: 58px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 430;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--pan);
+  border: 1px solid var(--bdr);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: var(--elev);
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 96px;
+  pointer-events: none;
+}
+.pc3d-drag-card.open { display: flex; }
+.pc3d-drag-title { font-size: 10px; color: var(--mut); font-weight: 600; }
+.pc3d-drag-val { font-size: 18px; color: var(--ink); font-weight: 700; }
+
+/* ProCraft Bottom Sheet */
+.pc3d-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  background: rgba(0, 0, 0, 0.35);
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+}
+.pc3d-sheet-backdrop.open { display: flex; }
+.pc3d-sheet-panel {
+  width: 100%;
+  max-width: 440px;
+  max-height: 78vh;
+  overflow-y: auto;
+  background: var(--surf);
+  border: 1px solid var(--bdr);
+  border-bottom: none;
+  border-radius: 24px 24px 0 0;
+  padding: 10px 16px calc(env(safe-area-inset-bottom, 0px) + 18px);
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.45);
+  color: var(--ink);
+}
+.pc3d-grabber {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--mut);
+  opacity: 0.45;
+  margin: 0 auto 10px;
+}
+.pc3d-sheet-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.pc3d-sheet-title { font-size: 16px; font-weight: 700; margin: 0; }
+.pc3d-round-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(var(--ink-r), var(--ink-g), var(--ink-b), 0.14);
+  color: var(--ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+.pc3d-card-group {
+  background: rgba(var(--ink-r), var(--ink-g), var(--ink-b), 0.06);
+  border-radius: 16px;
+  padding: 4px 12px;
+  margin-bottom: 10px;
+}
+.pc3d-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(var(--ink-r), var(--ink-g), var(--ink-b), 0.08);
+  font-size: 13px;
+}
+.pc3d-row:last-child { border-bottom: none; }
+.pc3d-action-btn {
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: none;
+  background: var(--acc);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pc3d-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+  padding: 8px 0;
+}
+.pc3d-swatch {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+}
+#prim-bar {
+  top: calc(env(safe-area-inset-top, 0px) + 58px) !important;
+}
 </style>
 <script>
 (function(){
@@ -2544,6 +2807,87 @@ var APP_BUILD='spetchbook-v162';
 })();
 </script>
 <div id="cc"></div>
+
+<!-- ProCraft 3D Unified UI/UX Shell -->
+<div class="pc3d-top-left">
+  <div class="pc3d-capsule">
+    <button class="pc3d-pill-btn" id="pc3d-back" title="Kembali ke Dashboard">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+      Galeri
+    </button>
+    <button class="pc3d-btn" id="pc3d-actions" title="Actions 3D">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+    </button>
+    <button class="pc3d-btn" id="pc3d-prims" title="Objek 3D &amp; Referensi">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+    </button>
+    <button class="pc3d-pill-btn" id="pc3d-plane" title="Ganti Bidang Gambar (Front/Top/Side)">Front</button>
+  </div>
+</div>
+
+<div class="pc3d-top-right">
+  <div class="pc3d-capsule">
+    <button class="pc3d-btn" id="pc3d-undo" title="Undo">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+    </button>
+    <button class="pc3d-btn" id="pc3d-redo" title="Redo">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+    </button>
+    <button class="pc3d-btn" id="pc3d-layers" title="Layer 3D">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+    </button>
+    <button class="pc3d-pill-btn" id="pc3d-reset" title="Reset Kamera">Reset</button>
+  </div>
+</div>
+
+<div class="pc3d-sidebar">
+  <div class="pc3d-vslider" id="pc3d-s-size" title="Ukuran Kuas 3D">
+    <div class="pc3d-vslider-fill" id="pc3d-fill-size" style="height:20%"></div>
+    <div class="pc3d-vslider-thumb" id="pc3d-th-size" style="bottom:20%"></div>
+    <span class="pc3d-vslider-lbl">Size</span>
+  </div>
+  <div class="pc3d-vslider" id="pc3d-s-op" title="Opasitas Kuas 3D">
+    <div class="pc3d-vslider-fill" id="pc3d-fill-op" style="height:90%"></div>
+    <div class="pc3d-vslider-thumb" id="pc3d-th-op" style="bottom:90%"></div>
+    <span class="pc3d-vslider-lbl">Op</span>
+  </div>
+</div>
+
+<div class="pc3d-drag-card" id="pc3d-drag-card">
+  <span class="pc3d-drag-title" id="pc3d-drag-title">Size</span>
+  <span class="pc3d-drag-val" id="pc3d-drag-val">4</span>
+</div>
+
+<div class="pc3d-bottom-dock">
+  <div class="pc3d-capsule">
+    <button class="pc3d-btn active" data-pc3d-tool="pen" title="Pen 3D">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/></svg>
+    </button>
+    <button class="pc3d-btn" data-pc3d-tool="marker" title="Marker 3D">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+    </button>
+    <button class="pc3d-btn" data-pc3d-tool="lasso" title="Lasso Fill 3D">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 22a5 5 0 0 1-2-4"/><path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1"/></svg>
+    </button>
+    <button class="pc3d-btn" data-pc3d-tool="erase" title="Hapus 3D">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+    </button>
+    <button class="pc3d-btn" data-pc3d-tool="select" title="Pilih &amp; Transform 3D">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 3 7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>
+    </button>
+    <button class="pc3d-btn" id="pc3d-sym" title="Simetri 3D">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18" stroke-dasharray="2 2"/><path d="M8 7l-4 5 4 5V7Z" fill="currentColor" stroke="none"/><path d="M16 7l4 5-4 5V7Z" fill="currentColor" stroke="none"/></svg>
+    </button>
+    <button class="pc3d-btn" id="pc3d-gizmo" title="Kontrol Navigasi / Gizmo 3D">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24,7.76 14.12,14.12 7.76,16.24 9.88,9.88" fill="currentColor" stroke="none"/></svg>
+    </button>
+    <button class="pc3d-color-well" id="pc3d-color" style="background:#000000" title="Warna Kuas 3D"></button>
+  </div>
+</div>
+
+<div class="pc3d-sheet-backdrop" id="pc3d-sheet-backdrop">
+  <div class="pc3d-sheet-panel" id="pc3d-sheet-panel"></div>
+</div>
 <div id="new-scene-modal">
   <div class="nsm-box">
     <div class="nsm-title">START NEW SCENE</div>
@@ -29877,6 +30221,171 @@ animate();
   var go=window._bootShow||function(){document.body.classList.remove('booting');};
   if(window.requestAnimationFrame)requestAnimationFrame(function(){requestAnimationFrame(go);});
   else go();
+})();
+</script>
+<script>
+// ProCraft 3D HUD Controller Bridge
+(function() {
+  var q = function(id) { return document.getElementById(id); };
+  var backdrop = q('pc3d-sheet-backdrop');
+  var panel = q('pc3d-sheet-panel');
+  var dragCard = q('pc3d-drag-card');
+  var dragTitle = q('pc3d-drag-title');
+  var dragVal = q('pc3d-drag-val');
+  var colorWell = q('pc3d-color');
+
+  q('pc3d-back').addEventListener('click', function() {
+    window.parent.postMessage({ type: 'sketch3d-back' }, '*');
+  });
+  q('pc3d-undo').addEventListener('click', function() {
+    var b = q('tc-undo'); if (b) b.click();
+  });
+  q('pc3d-redo').addEventListener('click', function() {
+    var b = q('tc-redo'); if (b) b.click();
+  });
+  q('pc3d-reset').addEventListener('click', function() {
+    var b = q('nav-reset'); if (b) b.click();
+  });
+  q('pc3d-layers').addEventListener('click', function() {
+    var b = q('blayers'); if (b) b.click();
+  });
+  q('pc3d-prims').addEventListener('click', function() {
+    var b = q('bprims'); if (b) b.click();
+    this.classList.toggle('active');
+  });
+  q('pc3d-sym').addEventListener('click', function() {
+    var b = q('bsym'); if (b) b.click();
+    this.classList.toggle('active', b && b.classList.contains('on'));
+  });
+  q('pc3d-gizmo').addEventListener('click', function() {
+    var b = q('tc-visb'); if (b) b.click();
+    this.classList.toggle('active');
+  });
+  q('pc3d-plane').addEventListener('click', function() {
+    var b = q('sb-cyc-plane');
+    if (b) { b.click(); this.textContent = b.textContent || 'Plane'; }
+  });
+
+  document.querySelectorAll('[data-pc3d-tool]').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      var t = btn.getAttribute('data-pc3d-tool');
+      document.querySelectorAll('[data-pc3d-tool]').forEach(function(x) { x.classList.remove('active'); });
+      btn.classList.add('active');
+      var target = document.querySelector('#tc-tools [data-tct="' + t + '"]');
+      if (target) target.click();
+    });
+  });
+
+  function bindVSlider(elId, fillId, thId, label, min, max, initVal, onVal) {
+    var el = q(elId), fill = q(fillId), th = q(thId);
+    if (!el) return;
+    var dragging = false;
+    function setPct(clientY) {
+      var r = el.getBoundingClientRect();
+      var pct = Math.max(0, Math.min(1, (r.bottom - clientY) / r.height));
+      var val = Math.round(min + pct * (max - min));
+      fill.style.height = Math.round(pct * 100) + '%';
+      th.style.bottom = 'calc(' + Math.round(pct * 100) + '% - 4px)';
+      dragTitle.textContent = label;
+      dragVal.textContent = label === 'Opacity' ? val + '%' : String(val);
+      onVal(val);
+    }
+    el.addEventListener('pointerdown', function(e) {
+      dragging = true;
+      el.setPointerCapture(e.pointerId);
+      dragCard.classList.add('open');
+      setPct(e.clientY);
+    });
+    el.addEventListener('pointermove', function(e) {
+      if (dragging) setPct(e.clientY);
+    });
+    var end = function() {
+      dragging = false;
+      dragCard.classList.remove('open');
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    var initPct = (initVal - min) / (max - min);
+    fill.style.height = Math.round(initPct * 100) + '%';
+    th.style.bottom = 'calc(' + Math.round(initPct * 100) + '% - 4px)';
+  }
+
+  bindVSlider('pc3d-s-size', 'pc3d-fill-size', 'pc3d-th-size', 'Size', 1, 20, 4, function(v) {
+    if (window._applySize) window._applySize(v);
+    var s = q('tcp-size'); if (s) s.value = String(v);
+  });
+  bindVSlider('pc3d-s-op', 'pc3d-fill-op', 'pc3d-th-op', 'Opacity', 10, 100, 90, function(v) {
+    if (window._applyOpacity) window._applyOpacity(v / 100);
+    var o = q('tcp-op'); if (o) o.value = String(v);
+  });
+
+  function closeSheet() {
+    backdrop.classList.remove('open');
+    panel.innerHTML = '';
+  }
+  backdrop.addEventListener('click', function(e) {
+    if (e.target === backdrop) closeSheet();
+  });
+
+  q('pc3d-color').addEventListener('click', function() {
+    var swatches = ['#000000','#ffffff','#ef4444','#f59e0b','#22c55e','#0076fd','#a855f7','#ec4899','#14b8a6','#64748b','#78350f','#cdb899'];
+    panel.innerHTML =
+      '<div class="pc3d-grabber"></div>' +
+      '<div class="pc3d-sheet-hdr"><h3 class="pc3d-sheet-title">Warna 3D</h3><button class="pc3d-round-btn" id="pc3d-close-sh">✓</button></div>' +
+      '<div class="pc3d-card-group"><div class="pc3d-swatch-grid">' +
+      swatches.map(function(c) { return '<button class="pc3d-swatch" data-c="' + c + '" style="background:' + c + '"></button>'; }).join('') +
+      '</div></div>' +
+      '<div class="pc3d-card-group"><div class="pc3d-row"><span>Warna Custom</span><input type="color" id="pc3d-custom-c" value="#0076fd" style="width:44px;height:30px;border:none;background:none"></div></div>';
+    backdrop.classList.add('open');
+    q('pc3d-close-sh').addEventListener('click', closeSheet);
+    panel.querySelectorAll('[data-c]').forEach(function(sw) {
+      sw.addEventListener('click', function() {
+        var c = sw.getAttribute('data-c');
+        if (typeof pickCustomColor === 'function') pickCustomColor(c);
+        colorWell.style.background = c;
+        closeSheet();
+      });
+    });
+    q('pc3d-custom-c').addEventListener('input', function(e) {
+      var c = e.target.value;
+      if (typeof pickCustomColor === 'function') pickCustomColor(c);
+      colorWell.style.background = c;
+    });
+  });
+
+  q('pc3d-actions').addEventListener('click', function() {
+    panel.innerHTML =
+      '<div class="pc3d-grabber"></div>' +
+      '<div class="pc3d-sheet-hdr"><h3 class="pc3d-sheet-title">Actions 3D</h3><button class="pc3d-round-btn" id="pc3d-close-sh">✓</button></div>' +
+      '<div class="pc3d-card-group">' +
+        '<div class="pc3d-row"><span>Simpan / Muat / Ekspor 3D (.glb)</span><button class="pc3d-action-btn" id="pc3d-act-file">Buka File</button></div>' +
+        '<div class="pc3d-row"><span>Halaman &amp; Flipbook 3D</span><button class="pc3d-action-btn" id="pc3d-act-pages">Buka Pages</button></div>' +
+        '<div class="pc3d-row"><span>Kamera Tersimpan</span><button class="pc3d-action-btn" id="pc3d-act-views">Saved Views</button></div>' +
+        '<div class="pc3d-row"><span>Scene Baru (Reset Kanvas 3D)</span><button class="pc3d-action-btn" style="background:#e84f51" id="pc3d-act-new">New Scene</button></div>' +
+      '</div>' +
+      '<div class="pc3d-card-group">' +
+        '<div class="pc3d-row"><span>Tampilkan Grid</span><button class="pc3d-pill-btn" id="pc3d-act-grid">Toggle Grid</button></div>' +
+        '<div class="pc3d-row"><span>Tampilkan Sumbu (Axis)</span><button class="pc3d-pill-btn" id="pc3d-act-axis">Toggle Axis</button></div>' +
+        '<div class="pc3d-row"><span>Perspektif / Ortografik</span><button class="pc3d-pill-btn" id="pc3d-act-persp">Toggle Persp</button></div>' +
+        '<div class="pc3d-row"><span>Sejajarkan Kamera ke Bidang</span><button class="pc3d-pill-btn" id="pc3d-act-face">Face Plane</button></div>' +
+      '</div>';
+    backdrop.classList.add('open');
+    q('pc3d-close-sh').addEventListener('click', closeSheet);
+    var wire = function(id, targetId) {
+      q(id).addEventListener('click', function() {
+        closeSheet();
+        var t = q(targetId); if (t) t.click();
+      });
+    };
+    wire('pc3d-act-file', 'bfile');
+    wire('pc3d-act-pages', 'pgbtn');
+    wire('pc3d-act-views', 'vwbtn');
+    wire('pc3d-act-new', 'bnew');
+    wire('pc3d-act-grid', 'bgrid');
+    wire('pc3d-act-axis', 'baxis');
+    wire('pc3d-act-persp', 'bpersp');
+    wire('pc3d-act-face', 'gface');
+  });
 })();
 </script>
 </body>
