@@ -3,8 +3,20 @@ import { getDeviceLabel, getOrCreateDeviceId } from './storage';
 import type { BrushId, CanvasMode, RawInputPoint } from './types';
 
 const ROOM_PEER_PREFIX = 'andiarman-sketch-room-';
+const LOBBY_PEER_ID = 'andiarman-sketch-lobby-v1';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const MAX_SAFE_COLLABORATORS = 8;
+
+export interface OpenRoomListing {
+  roomCode: string;
+  title: string;
+  canvasMode: CanvasMode;
+  hasPassword: boolean;
+  activeCount: number;
+  maxCollaborators: number;
+  hostName: string;
+  updatedAt: number;
+}
 
 export interface CollabPeerInfo {
   id: string;
@@ -46,9 +58,10 @@ export interface CollabSnapshot {
   layers: Array<{
     id: string;
     name: string;
+    ownerId?: string;
+    ownerName?: string;
     opacity: number;
     visible: boolean;
-    ownerId?: string;
     dataUrl?: string;
   }>;
   scene3dJson?: string;
@@ -60,7 +73,7 @@ export interface CollabCallbacks {
   onWelcome?: (snapshot: CollabSnapshot, myQuota: number, peers: CollabPeerInfo[]) => void;
   onRemoteStroke?: (fromId: string, pkt: CollabStrokePacket) => void;
   onRemoteFill?: (fromId: string, layerIndex: number, x: number, y: number, color: string) => void;
-  onRemoteLayerAdd?: (fromId: string, name: string, ownerId: string) => void;
+  onRemoteLayerAdd?: (fromId: string, name: string, ownerId: string, ownerName?: string) => void;
   onRemoteLayerClear?: (fromId: string, layerIndex: number) => void;
   onRemote3DSync?: (fromId: string, payload: unknown) => void;
   onQuotaRequest?: (req: QuotaRequestItem) => void;
@@ -398,7 +411,7 @@ export class CollabSession {
   private dispatchRemoteEvent(fromId: string, msg: Record<string, any>): void {
     if (msg.type === 'stroke') this.callbacks.onRemoteStroke?.(fromId, msg.packet as CollabStrokePacket);
     else if (msg.type === 'fill') this.callbacks.onRemoteFill?.(fromId, msg.layerIndex, msg.x, msg.y, msg.color);
-    else if (msg.type === 'layer-add') this.callbacks.onRemoteLayerAdd?.(fromId, msg.name, msg.ownerId);
+    else if (msg.type === 'layer-add') this.callbacks.onRemoteLayerAdd?.(fromId, msg.name, msg.ownerId, msg.ownerName);
     else if (msg.type === 'layer-clear') this.callbacks.onRemoteLayerClear?.(fromId, msg.layerIndex);
     else if (msg.type === '3d-stroke') this.callbacks.onRemote3DSync?.(fromId, msg.payload);
   }
@@ -441,4 +454,118 @@ export class CollabSession {
     try { this.peer?.destroy(); } catch {}
     this.peer = null;
   }
+}
+
+// ============================================================================
+// Serverless PeerJS + BroadcastChannel Lobby Directory for Open Shared Rooms
+// ============================================================================
+const lobbyRooms = new Map<string, OpenRoomListing>();
+let lobbyHostPeer: Peer | null = null;
+const lobbyClients = new Set<DataConnection>();
+
+function pruneStaleRooms(): void {
+  const now = Date.now();
+  for (const [code, r] of lobbyRooms.entries()) {
+    if (now - r.updatedAt > 35000) lobbyRooms.delete(code);
+  }
+}
+
+function broadcastLobbyRooms(): void {
+  pruneStaleRooms();
+  const rooms = Array.from(lobbyRooms.values());
+  for (const c of lobbyClients) {
+    if (c.open) c.send({ type: 'lobby-rooms', rooms });
+  }
+}
+
+export function ensureLobbyHostOrAnnounce(listing: OpenRoomListing | null): void {
+  // Always broadcast locally across browser tabs
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bc = new BroadcastChannel('sketch-collab-lobby');
+      if (listing) bc.postMessage({ type: 'announce', listing });
+      bc.close();
+    }
+  } catch {}
+
+  if (!lobbyHostPeer) {
+    const p = new Peer(LOBBY_PEER_ID);
+    p.on('open', () => {
+      lobbyHostPeer = p;
+      if (listing) lobbyRooms.set(listing.roomCode, listing);
+    });
+    p.on('connection', (conn) => {
+      lobbyClients.add(conn);
+      conn.on('open', () => {
+        pruneStaleRooms();
+        conn.send({ type: 'lobby-rooms', rooms: Array.from(lobbyRooms.values()) });
+      });
+      conn.on('data', (raw) => {
+        const msg = raw as Record<string, any>;
+        if (!msg) return;
+        if (msg.type === 'announce' && msg.listing) {
+          lobbyRooms.set(msg.listing.roomCode, msg.listing as OpenRoomListing);
+          broadcastLobbyRooms();
+        } else if (msg.type === 'unannounce' && msg.roomCode) {
+          lobbyRooms.delete(msg.roomCode);
+          broadcastLobbyRooms();
+        } else if (msg.type === 'list') {
+          pruneStaleRooms();
+          conn.send({ type: 'lobby-rooms', rooms: Array.from(lobbyRooms.values()) });
+        }
+      });
+      conn.on('close', () => lobbyClients.delete(conn));
+    });
+    p.on('error', () => {
+      // Another device already hosts LOBBY_PEER_ID — connect as client to announce
+      try { p.destroy(); } catch {}
+      if (listing) {
+        const client = new Peer();
+        client.on('open', () => {
+          const c = client.connect(LOBBY_PEER_ID, { reliable: true });
+          c.on('open', () => {
+            c.send({ type: 'announce', listing });
+            setTimeout(() => { try { client.destroy(); } catch {} }, 400);
+          });
+          c.on('error', () => { try { client.destroy(); } catch {} });
+        });
+      }
+    });
+  } else if (listing) {
+    lobbyRooms.set(listing.roomCode, listing);
+    broadcastLobbyRooms();
+  }
+}
+
+export function fetchOpenCollabRooms(timeoutMs = 1600): Promise<OpenRoomListing[]> {
+  return new Promise((resolve) => {
+    pruneStaleRooms();
+    const collected = new Map<string, OpenRoomListing>(lobbyRooms);
+    if (lobbyHostPeer && lobbyHostPeer.open) {
+      resolve(Array.from(collected.values()));
+      return;
+    }
+    let done = false;
+    const finish = (p?: Peer) => {
+      if (done) return;
+      done = true;
+      try { p?.destroy(); } catch {}
+      resolve(Array.from(collected.values()));
+    };
+    const p = new Peer();
+    const timer = window.setTimeout(() => finish(p), timeoutMs);
+    p.on('open', () => {
+      const c = p.connect(LOBBY_PEER_ID, { reliable: true });
+      c.on('data', (raw) => {
+        const msg = raw as Record<string, any>;
+        if (msg?.type === 'lobby-rooms' && Array.isArray(msg.rooms)) {
+          for (const r of msg.rooms) collected.set(r.roomCode, r);
+          clearTimeout(timer);
+          finish(p);
+        }
+      });
+      c.on('error', () => { clearTimeout(timer); finish(p); });
+    });
+    p.on('error', () => { clearTimeout(timer); finish(p); });
+  });
 }

@@ -82,6 +82,8 @@ export interface SerializedTile {
 export interface SerializedLayer {
   id: string;
   name: string;
+  ownerId?: string;
+  ownerName?: string;
   visible: boolean;
   alphaLock?: boolean;
   clippingMask?: boolean;

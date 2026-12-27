@@ -124,6 +124,8 @@ export interface VectorStrokeItem {
 export interface LayerItem {
   id: string;
   name: string;
+  ownerId?: string;
+  ownerName?: string;
   visible: boolean;
   alphaLock: boolean;
   clippingMask?: boolean;

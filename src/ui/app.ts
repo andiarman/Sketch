@@ -41,11 +41,14 @@ import {
 import {
   CollabSession,
   MAX_SAFE_COLLABORATORS,
+  ensureLobbyHostOrAnnounce,
+  fetchOpenCollabRooms,
   generateRoomCode,
   hashRoomPassword,
   type CollabPeerInfo,
   type CollabSnapshot,
   type CollabStrokePacket,
+  type OpenRoomListing,
   type QuotaRequestItem
 } from '../engine/collab';
 import {
@@ -154,6 +157,7 @@ export class SketchApp {
   private collabSession: CollabSession | null = null;
   private collabPeers: CollabPeerInfo[] = [];
   private pendingQuotaRequests: QuotaRequestItem[] = [];
+  private lobbyTimer: number | null = null;
 
   private selectionRect: { x: number; y: number; w: number; h: number } | null = null;
   private guideMode: GuideMode = 'none';
@@ -681,6 +685,7 @@ export class SketchApp {
         return;
       }
       if (this.toolMode === 'fill' && e.isPrimary) {
+        if (!this.canEditActiveLayer()) return;
         const pos = this.clientToCanvas(e.clientX, e.clientY);
         if (this.layers.floodFillAt(pos.x, pos.y, this.activeColor)) {
           this.compositeAll();
@@ -911,6 +916,7 @@ export class SketchApp {
   }
 
   private beginStroke(e: PointerEvent): void {
+    if (!this.canEditActiveLayer()) return;
     this.isDrawing = true;
     this.quickShapeSnapped = false;
     this.filter2D.reset();
@@ -1846,19 +1852,29 @@ export class SketchApp {
     ];
     const rows = this.layers.layers
       .map(
-        (l, idx) => `
-      <div class="layer-row ${idx === this.layers.activeIndex ? 'active' : ''}" data-layer-idx="${idx}" style="${l.clippingMask ? 'margin-left:14px;' : ''}">
+        (l, idx) => {
+          const isForeign = Boolean(this.collabSession && l.ownerId && l.ownerId !== this.collabSession.myId);
+          const ownerBadge = this.collabSession
+            ? l.ownerId === this.collabSession.myId
+              ? '<span style="font-size:10px;color:var(--pc-accent);margin-left:6px">• Anda</span>'
+              : l.ownerName
+                ? `<span style="font-size:10px;color:var(--pc-secondary-text);margin-left:6px">• 🔒 ${l.ownerName}</span>`
+                : ''
+            : '';
+          return `
+      <div class="layer-row ${idx === this.layers.activeIndex ? 'active' : ''}" data-layer-idx="${idx}" style="${l.clippingMask ? 'margin-left:14px;' : ''}${isForeign ? 'opacity:0.72;' : ''}">
         <button class="pc-pill-btn" data-vis="${idx}" title="Visibility">${pcSvg(l.visible ? 'eye' : 'eye-off', 15)}</button>
         <button class="pc-pill-btn" data-alock="${idx}" title="Alpha Lock" style="${l.alphaLock ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('lock', 15)}</button>
         ${idx > 0 ? `<button class="pc-pill-btn" data-clip="${idx}" title="Clipping Mask" style="${l.clippingMask ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('scissors', 15)}</button>` : ''}
         <button class="pc-pill-btn" data-ref="${idx}" title="Reference Layer (untuk Bucket Fill)" style="${l.isReference ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('pin', 15)}</button>
-        <span class="layer-name">${l.clippingMask ? '↳ ' : ''}${l.name}</span>
+        <span class="layer-name">${l.clippingMask ? '↳ ' : ''}${l.name}${ownerBadge}</span>
         <select data-blend="${idx}" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:5px;font-size:12px">
           ${allBlends
             .map((m) => `<option value="${m.id}" ${l.blendMode === m.id ? 'selected' : ''}>${m.label}</option>`)
             .join('')}
         </select>
-      </div>`
+      </div>`;
+        }
       )
       .join('');
 
@@ -1885,10 +1901,12 @@ export class SketchApp {
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
     (this.getEl('rng-layer-op') as HTMLInputElement).addEventListener('input', (e) => {
+      if (!this.canEditActiveLayer()) return;
       this.layers.setOpacity(this.layers.activeIndex, Number((e.target as HTMLInputElement).value));
       this.compositeAll();
     });
     this.getEl('btn-dup-layer').addEventListener('click', () => {
+      if (!this.canEditActiveLayer()) return;
       this.layers.duplicateActiveLayer();
       this.compositeAll();
       this.updateTopBarState();
@@ -1896,6 +1914,7 @@ export class SketchApp {
       this.showToast('Layer duplicated');
     });
     this.getEl('btn-merge-layer').addEventListener('click', () => {
+      if (!this.canEditActiveLayer()) return;
       if (this.layers.mergeDownActiveLayer()) {
         this.compositeAll();
         this.updateTopBarState();
@@ -1914,18 +1933,39 @@ export class SketchApp {
         this.collabSession.myLayersUsed += 1;
         const layerName = `${this.collabSession.myName} L${this.collabSession.myLayersUsed}`;
         this.layers.addLayer(layerName);
-        this.collabSession.sendEvent({ type: 'layer-add', name: layerName, ownerId: this.collabSession.myId });
+        const addedLayer = this.layers.layers[this.layers.activeIndex];
+        if (addedLayer) {
+          addedLayer.ownerId = this.collabSession.myId;
+          addedLayer.ownerName = this.collabSession.myName;
+        }
+        this.collabSession.sendEvent({
+          type: 'layer-add',
+          name: layerName,
+          ownerId: this.collabSession.myId,
+          ownerName: this.collabSession.myName
+        });
       } else {
         this.layers.addLayer();
         if (this.collabSession) {
-          const addedName = this.layers.layers[this.layers.activeIndex]?.name || 'Layer';
-          this.collabSession.sendEvent({ type: 'layer-add', name: addedName, ownerId: this.collabSession.myId });
+          const addedLayer = this.layers.layers[this.layers.activeIndex];
+          if (addedLayer) {
+            addedLayer.ownerId = this.collabSession.myId;
+            addedLayer.ownerName = this.collabSession.myName;
+          }
+          const addedName = addedLayer?.name || 'Layer';
+          this.collabSession.sendEvent({
+            type: 'layer-add',
+            name: addedName,
+            ownerId: this.collabSession.myId,
+            ownerName: this.collabSession.myName
+          });
         }
       }
       this.updateTopBarState();
       this.renderLayersSheet();
     });
     this.getEl('btn-del-layer').addEventListener('click', () => {
+      if (!this.canEditActiveLayer()) return;
       if (!this.layers.deleteActiveLayer()) this.showToast('Minimal 1 layer');
       this.compositeAll();
       this.updateTopBarState();
@@ -2413,10 +2453,15 @@ export class SketchApp {
         <button class="gal-filter-btn ${this.galleryFilter === 'mine' ? 'active' : ''}" data-gfilter="mine">Punya Saya</button>
         <button class="gal-filter-btn ${this.galleryFilter === 'shared' ? 'active' : ''}" data-gfilter="shared">${pcSvg('users', 12)} Artboard Bersama</button>
       </div>
+      ${this.galleryFilter === 'shared' ? '<div class="open-rooms-section" id="open-rooms-section"><div style="font-size:12px;color:var(--pc-gallery-name)">Mencari artboard bersama yang sedang terbuka...</div></div>' : ''}
       <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div id="gal-empty-state" style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px;cursor:pointer">Belum ada karya di filter ini. Tekan <b>+</b> untuk membuat, atau <b>Gabung</b> untuk masuk artboard bersama.</div>'}</div>
       <div class="xfer-modal-backdrop" id="xfer-modal"></div>
     `;
     this.galleryScreenEl.classList.add('open');
+
+    if (this.galleryFilter === 'shared') {
+      void this.populateOpenRoomsSection();
+    }
 
     this.galleryScreenEl.querySelectorAll<HTMLButtonElement>('[data-gfilter]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3616,6 +3661,8 @@ export class SketchApp {
         this.layers.layers.map(async (l) => ({
           id: l.id,
           name: l.name,
+          ownerId: l.ownerId,
+          ownerName: l.ownerName,
           visible: l.visible,
           alphaLock: l.alphaLock,
           clippingMask: l.clippingMask,
@@ -3688,6 +3735,8 @@ export class SketchApp {
         const s = saved.layers[i];
         const target = this.layers.layers[i];
         target.name = s.name;
+        target.ownerId = s.ownerId;
+        target.ownerName = s.ownerName;
         target.visible = s.visible;
         target.alphaLock = Boolean(s.alphaLock);
         target.clippingMask = Boolean(s.clippingMask);
@@ -3786,9 +3835,14 @@ export class SketchApp {
         this.compositeAll();
         this.scheduleAutoSave();
       },
-      onRemoteLayerAdd: (_fromId: string, name: string) => {
+      onRemoteLayerAdd: (_fromId: string, name: string, ownerId: string, ownerName?: string) => {
         const prev = this.layers.activeIndex;
         this.layers.addLayer(name);
+        const added = this.layers.layers[this.layers.activeIndex];
+        if (added) {
+          added.ownerId = ownerId;
+          added.ownerName = ownerName || 'Kolaborator';
+        }
         this.layers.activeIndex = prev;
         this.updateTopBarState();
         this.scheduleAutoSave();
@@ -3839,6 +3893,8 @@ export class SketchApp {
         return {
           id: layer.id,
           name: layer.name,
+          ownerId: layer.ownerId,
+          ownerName: layer.ownerName,
           opacity: layer.opacity,
           visible: layer.visible,
           dataUrl: c.toDataURL('image/png')
@@ -3856,20 +3912,85 @@ export class SketchApp {
     };
   }
 
+  private canEditActiveLayer(): boolean {
+    if (!this.collabSession) return true;
+    const layer = this.layers.layers[this.layers.activeIndex];
+    if (layer?.ownerId && layer.ownerId !== this.collabSession.myId) {
+      this.showToast(`Layer ini milik ${layer.ownerName || 'orang lain'}. Pilih atau buat layer Anda sendiri!`);
+      return false;
+    }
+    return true;
+  }
+
+  private async populateOpenRoomsSection(): Promise<void> {
+    const sec = document.getElementById('open-rooms-section');
+    if (!sec) return;
+    const rooms: OpenRoomListing[] = await fetchOpenCollabRooms();
+    if (!document.body.contains(sec)) return;
+    if (rooms.length === 0) {
+      sec.innerHTML = `<div style="font-size:12px;color:var(--pc-gallery-size);padding:4px 0">Belum ada ruang artboard bersama yang sedang terbuka online saat ini.</div>`;
+      return;
+    }
+    sec.innerHTML = `
+      <div style="font-size:12px;font-weight:700;color:var(--pc-gallery-title)">Sedang Terbuka &amp; Aktif (${rooms.length})</div>
+      ${rooms
+        .map(
+          (r) => `
+        <div class="open-room-card">
+          <div style="min-width:0">
+            <div style="font-size:13px;font-weight:700;color:var(--pc-gallery-title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.title}</div>
+            <div style="font-size:11px;color:var(--pc-gallery-name)">${pcSvg('users', 11)} ${r.activeCount}/${r.maxCollaborators} sedang memakai • ${r.canvasMode} ${r.hasPassword ? `• ${pcSvg('lock', 10)} Terkunci` : '• Terbuka'}</div>
+          </div>
+          <button class="pc-action-btn" data-quick-join="${r.roomCode}">Gabung</button>
+        </div>`
+        )
+        .join('')}
+    `;
+    sec.querySelectorAll<HTMLButtonElement>('[data-quick-join]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.dataset.quickJoin!;
+        this.openJoinCollabModal(code);
+      });
+    });
+  }
+
   private startHostCollab(meta: CollabMeta): void {
     this.stopCollabSession();
     const session = new CollabSession(this.createCollabCallbacks());
     this.collabSession = session;
+    if (this.layers.layers[0] && !this.layers.layers[0].ownerId) {
+      this.layers.layers[0].ownerId = session.myId;
+      this.layers.layers[0].ownerName = session.myName;
+    }
     session.startHost(meta.roomCode, {
       passwordHash: meta.passwordHash || '',
       maxLayersPerGuest: meta.maxLayersPerGuest,
       maxCollaborators: meta.maxCollaborators,
       getSnapshot: () => this.buildCollabSnapshot()
     });
+    const announce = () => {
+      if (!this.collabSession || !this.collabMeta) return;
+      ensureLobbyHostOrAnnounce({
+        roomCode: meta.roomCode,
+        title: this.currentProjectTitle,
+        canvasMode: this.layers.canvasMode,
+        hasPassword: meta.hasPassword,
+        activeCount: this.collabSession.getPeerCount(),
+        maxCollaborators: meta.maxCollaborators,
+        hostName: session.myName,
+        updatedAt: Date.now()
+      });
+    };
+    setTimeout(announce, 500);
+    this.lobbyTimer = window.setInterval(announce, 12000);
     this.updateCollabHud();
   }
 
   private stopCollabSession(): void {
+    if (this.lobbyTimer !== null) {
+      clearInterval(this.lobbyTimer);
+      this.lobbyTimer = null;
+    }
     if (this.collabSession) {
       this.collabSession.destroy();
       this.collabSession = null;
@@ -3947,7 +4068,7 @@ export class SketchApp {
     });
   }
 
-  private openJoinCollabModal(): void {
+  private openJoinCollabModal(prefillCode = ''): void {
     const modal = document.getElementById('xfer-modal') as HTMLElement;
     if (!modal) return;
     modal.innerHTML = `
@@ -3961,7 +4082,7 @@ export class SketchApp {
         </div>
         <div>
           <label class="nc-label">Kode Ruang (6 karakter)</label>
-          <input type="text" id="jc-code" maxlength="6" placeholder="MISAL: A7K9P2" class="nc-input" style="text-transform:uppercase;letter-spacing:2px;font-weight:700" />
+          <input type="text" id="jc-code" maxlength="6" value="${prefillCode}" placeholder="MISAL: A7K9P2" class="nc-input" style="text-transform:uppercase;letter-spacing:2px;font-weight:700" />
         </div>
         <div id="jc-pw-wrap" style="display:none">
           <label class="nc-label">Password Ruang (Terkunci)</label>
@@ -4029,6 +4150,8 @@ export class SketchApp {
             const sl = snapshot.layers[i];
             const target = this.layers.layers[i];
             target.name = sl.name;
+            target.ownerId = sl.ownerId;
+            target.ownerName = sl.ownerName;
             target.opacity = sl.opacity;
             target.visible = sl.visible;
             if (sl.dataUrl) {
@@ -4043,6 +4166,21 @@ export class SketchApp {
               target.tiles.set('0,0', tile);
             }
           }
+          // Create Guest's own starter layer so they only draw on their own layer
+          const myLayerName = `${session.myName} L1`;
+          this.layers.addLayer(myLayerName);
+          const myLayer = this.layers.layers[this.layers.activeIndex];
+          if (myLayer) {
+            myLayer.ownerId = session.myId;
+            myLayer.ownerName = session.myName;
+          }
+          session.myLayersUsed = 1;
+          session.sendEvent({
+            type: 'layer-add',
+            name: myLayerName,
+            ownerId: session.myId,
+            ownerName: session.myName
+          });
           if (snapshot.canvasMode !== 'infinity' && snapshot.canvasWidth > 0 && snapshot.canvasHeight > 0) {
             this.transform = this.fitArtboardTransform(snapshot.canvasWidth, snapshot.canvasHeight);
           } else {
