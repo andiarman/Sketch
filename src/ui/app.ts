@@ -14,6 +14,7 @@ import {
   loadSketchFromDB,
   saveSketchToDB
 } from '../engine/storage';
+import { renderProcraftBrushPreview } from '../engine/brushPreview';
 import {
   BRUSH_PRESETS,
   PROCRAFT_SETS,
@@ -1065,9 +1066,12 @@ export class SketchApp {
     const cards = listBrushes
       .map(
         (b) => `
-      <button class="brush-card ${b.id === this.activeBrushId ? 'active' : ''}" data-brush="${b.id}">
-        <div>${b.name}</div>
-        <div style="font-size:11px;opacity:0.75;margin-top:3px">${b.isFlower ? 'Procedural Zen' : b.textureUrl ? 'Procedural Grain' : `Size ${b.size} • Thin ${Math.round(b.thinning * 100)}%`}</div>
+      <button class="brush-card ${b.id === this.activeBrushId ? 'active' : ''}" data-brush="${b.id}" style="display:flex;flex-direction:column;gap:4px">
+        <div style="display:flex;justify-content:space-between;align-items:center;width:100%">
+          <span>${b.name}</span>
+          <span style="font-size:10px;opacity:0.7">${b.size}px</span>
+        </div>
+        <canvas class="brush-preview-canvas" data-preview-id="${b.id}" width="196" height="46" style="width:100%;height:42px;display:block"></canvas>
       </button>`
       )
       .join('');
@@ -1094,12 +1098,80 @@ export class SketchApp {
       <div class="grid-brushes" style="max-height:210px;overflow-y:auto">${cards || '<div style="grid-column:span 2;text-align:center;color:var(--pc-row-text);padding:16px">Tidak ditemukan</div>'}</div>
       ${flowerRow}
       <div class="pc-card-group" style="margin-top:12px">
+        <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:6px">
+          <div style="display:flex;justify-content:space-between">
+            <span>Drawing Pad (Uji Kuas)</span>
+            <button class="pc-pill-btn" id="pad-clear" style="padding:3px 8px;font-size:11px">Clear Pad</button>
+          </div>
+          <canvas id="studio-pad" width="420" height="110" style="width:100%;height:96px;border-radius:12px;background:#161616;touch-action:none"></canvas>
+        </div>
         <div class="setting-row"><span>Thinning (Tebal-Tipis)</span><input type="range" id="st-thin" min="0" max="1" step="0.05" value="${this.customThinning}" /></div>
         <div class="setting-row"><span>Streamline (Kehalusan)</span><input type="range" id="st-stream" min="0" max="0.9" step="0.05" value="${this.customStreamline}" /></div>
         <div class="setting-row"><span>Taper (Ujung Runcing)</span><input type="range" id="st-taper" min="0" max="40" step="2" value="${this.customTaper}" /></div>
       </div>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+
+    // Render preview gelombang S-curve ProCraft pada setiap kartu kuas
+    const previewColor = document.body.classList.contains('theme-light') ? '#1e293b' : '#f8fafc';
+    this.sheetPanelEl.querySelectorAll<HTMLCanvasElement>('.brush-preview-canvas').forEach((cvs) => {
+      const b = getBrushPreset(cvs.dataset.previewId!);
+      renderProcraftBrushPreview(
+        cvs,
+        b,
+        b.id === this.activeBrushId ? '#ffffff' : previewColor,
+        this.activeFlowerUrl
+      );
+    });
+
+    // Studio Drawing Pad interaktif
+    const pad = this.getEl('studio-pad') as HTMLCanvasElement;
+    const padCtx = pad.getContext('2d');
+    let padStroke: RawInputPoint[] = [];
+    let padDrawing = false;
+    this.getEl('pad-clear').addEventListener('click', () => {
+      padCtx?.clearRect(0, 0, pad.width, pad.height);
+    });
+    pad.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      pad.setPointerCapture(e.pointerId);
+      padDrawing = true;
+      const r = pad.getBoundingClientRect();
+      padStroke = [{
+        x: ((e.clientX - r.left) / r.width) * pad.width,
+        y: ((e.clientY - r.top) / r.height) * pad.height,
+        timeStamp: e.timeStamp,
+        pressure: e.pressure,
+        width: e.width,
+        height: e.height
+      }];
+    });
+    pad.addEventListener('pointermove', (e) => {
+      if (!padDrawing || !padCtx) return;
+      e.stopPropagation();
+      const r = pad.getBoundingClientRect();
+      const events = typeof e.getCoalescedEvents === 'function' && e.getCoalescedEvents().length > 0 ? e.getCoalescedEvents() : [e];
+      for (const sub of events) {
+        padStroke.push({
+          x: ((sub.clientX - r.left) / r.width) * pad.width,
+          y: ((sub.clientY - r.top) / r.height) * pad.height,
+          timeStamp: sub.timeStamp,
+          pressure: sub.pressure,
+          width: sub.width,
+          height: sub.height
+        });
+      }
+      renderPerfectFreehandStroke(padCtx, padStroke, { ...this.getActivePreset(), isEraser: false }, '#ffffff', this.thumbSettings.pressureMode, false);
+    });
+    const endPad = (e: PointerEvent) => {
+      if (!padDrawing || !padCtx) return;
+      e.stopPropagation();
+      padDrawing = false;
+      renderPerfectFreehandStroke(padCtx, padStroke, { ...this.getActivePreset(), isEraser: false }, '#ffffff', this.thumbSettings.pressureMode, true);
+      padStroke = [];
+    };
+    pad.addEventListener('pointerup', endPad);
+    pad.addEventListener('pointercancel', endPad);
     const searchEl = this.getEl('brush-search') as HTMLInputElement;
     searchEl.addEventListener('input', () => {
       this.brushSearchQuery = searchEl.value;

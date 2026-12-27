@@ -1,4 +1,4 @@
-const CACHE_NAME = 'notesketch-v7';
+const CACHE_NAME = 'notesketch-v8';
 const CORE_ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {

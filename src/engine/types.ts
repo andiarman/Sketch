@@ -11,6 +11,14 @@ export interface BrushPreset {
   minOpacity: number;
   maxOpacity: number;
   streamline: number;
+  scatter?: number;
+  jitterLateral?: number;
+  jitterSize?: number;
+  jitterOpacity?: number;
+  flow?: number;
+  previewSize?: number;
+  previewPressureMin?: number;
+  previewPressureScale?: number;
   textureUrl?: string;
   isFlower?: boolean;
   isEraser?: boolean;

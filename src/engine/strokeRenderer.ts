@@ -284,5 +284,30 @@ export function renderPerfectFreehandStroke(
 
   ctx.closePath();
   ctx.fill();
+
+  // Render scatter / spray / jitter particles ala ProCraft jika preset memiliki scatter atau jitterLateral
+  const scatterAmt = (preset.scatter ?? 0) + (preset.jitterLateral ?? 0);
+  if (!preset.isEraser && scatterAmt > 0.04) {
+    const spread = Math.max(4, preset.size * (0.45 + scatterAmt * 1.4));
+    let seed = Math.round((rawPoints[0].x + rawPoints[0].y) * 13) + 42;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    const countPerPt = Math.min(4, Math.max(1, Math.round(scatterAmt * 3)));
+    for (let i = 0; i < rawPoints.length; i++) {
+      const rp = rawPoints[i];
+      for (let k = 0; k < countPerPt; k++) {
+        const ang = rand() * Math.PI * 2;
+        const dist = rand() * spread;
+        const r = Math.max(0.6, preset.size * (0.06 + rand() * 0.16));
+        ctx.globalAlpha = preset.maxOpacity * (0.25 + rand() * 0.55);
+        ctx.beginPath();
+        ctx.arc(rp.x + Math.cos(ang) * dist, rp.y + Math.sin(ang) * dist, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
   ctx.restore();
 }
