@@ -1742,21 +1742,22 @@ body.right-handed .pc-drag-card {
 
 .sketch3d-back-btn {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 10px);
-  left: 12px;
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  left: 8px;
+  height: 40px;
   z-index: 100;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
+  padding: 0 14px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(20, 22, 28, 0.78);
-  color: #f8fafc;
+  border: 1px solid var(--pc-capsule-edge);
+  background: var(--pc-capsule);
+  color: var(--pc-title);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }

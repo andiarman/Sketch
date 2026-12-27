@@ -3607,12 +3607,13 @@ export class SketchApp {
   private openSketch3DWorkspace(): void {
     const ws = document.getElementById('sketch3d-workspace');
     if (!ws) return;
+    const theme = document.body.classList.contains('theme-light') ? 'light' : 'dark';
     ws.classList.add('open');
     ws.innerHTML = `
       <button class="sketch3d-back-btn" id="sketch3d-back-btn" title="Kembali ke Dashboard">
         ${pcSvg('arrow-left', 14)} Dashboard
       </button>
-      <iframe class="sketch3d-frame" src="./spetchpad/index.html" allow="fullscreen"></iframe>
+      <iframe class="sketch3d-frame" src="./spetchpad/index.html?theme=${theme}" allow="fullscreen"></iframe>
     `;
     document.getElementById('sketch3d-back-btn')?.addEventListener('click', () => {
       this.closeSketch3DWorkspace();

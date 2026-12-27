@@ -2329,6 +2329,108 @@ body.narrow-mode #fb-pal .fb-sep{width:1px;height:20px;margin:7px 3px}
 body.fb-open #toast.st-rest{display:none!important}
 body.fb-open #toast{top:calc(62px + env(safe-area-inset-top,0px))!important;bottom:auto!important}
 </style>
+<style id="procraft-ui-sync">
+/* ProCraft Sketch UI/UX Parity Layer */
+:root,
+body[data-theme="dark"] {
+  --bg: #161618;
+  --bdr: #393939;
+  --ink: #efefef;
+  --mut: #969696;
+  --pan: rgba(28, 28, 28, 0.88);
+  --surf: #1c1c1c;
+  --surf-press: #2a2a2e;
+  --acc: #0076fd;
+  --ink-r: 239;
+  --ink-g: 239;
+  --ink-b: 239;
+  --thumb-bdr: #393939;
+  --toast-bg: rgba(28, 28, 28, 0.94);
+  --toast-fg: #efefef;
+  --modal-bg: rgba(0, 0, 0, 0.56);
+  --sgizmo-bg: rgba(28, 28, 28, 0.84);
+  --elev: 0 10px 30px rgba(0, 0, 0, 0.42);
+}
+
+body[data-theme="light"] {
+  --bg: #efefef;
+  --bdr: #dadada;
+  --ink: #1a1a1a;
+  --mut: #686968;
+  --pan: rgba(248, 248, 248, 0.90);
+  --surf: #f8f8f8;
+  --surf-press: #e9e9ec;
+  --acc: #0a8bfd;
+  --ink-r: 26;
+  --ink-g: 26;
+  --ink-b: 26;
+  --thumb-bdr: #dadada;
+  --toast-bg: rgba(248, 248, 248, 0.95);
+  --toast-fg: #1a1a1a;
+  --modal-bg: rgba(0, 0, 0, 0.32);
+  --sgizmo-bg: rgba(248, 248, 248, 0.88);
+  --elev: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+
+html, body, .btn, button, input, select, #toast {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif !important;
+}
+
+#cc::after {
+  display: none !important;
+}
+
+.card, #topbar, #btbhide, #bhide, #bprims {
+  border-radius: 18px !important;
+  backdrop-filter: blur(22px) !important;
+  -webkit-backdrop-filter: blur(22px) !important;
+  box-shadow: var(--elev) !important;
+}
+
+#topbar {
+  border-radius: 999px !important;
+  padding: 4px 10px !important;
+  max-width: calc(100vw - 220px) !important;
+}
+
+.btn {
+  border-radius: 10px !important;
+}
+
+.btn.on,
+.btn.on.mode {
+  background: var(--acc) !important;
+  border-color: var(--acc) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 10px rgba(0, 118, 253, 0.35);
+}
+
+.btn.on.mode::before {
+  display: none !important;
+}
+
+#toast {
+  border-radius: 999px !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+</style>
+<script>
+(function(){
+  try {
+    var params = new URLSearchParams(window.location.search);
+    var t = params.get('theme') === 'light' ? 'light' : 'dark';
+    document.documentElement.style.background = t === 'light' ? '#efefef' : '#161618';
+    window.addEventListener('DOMContentLoaded', function() {
+      document.body.setAttribute('data-theme', t);
+      setTimeout(function() {
+        var btn = document.querySelector('.theme-btn[data-theme="' + t + '"]');
+        if (btn && !btn.classList.contains('on')) btn.click();
+      }, 120);
+    });
+  } catch(e) {}
+})();
+</script>
 </head>
 <body class="booting">
 <!-- 136j — NO FLASH OF THE OLD UI. The markup below still carries the legacy
