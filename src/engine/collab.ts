@@ -299,7 +299,7 @@ export class CollabSession {
         this.sseRelayActive = true;
         this.sseGuests.set(gId, {
           id: gId,
-          name: String(msg.name || 'Kolaborator').slice(0, 28),
+          name: String(msg.name || 'Collaborator').slice(0, 28),
           layerQuota: this.hostMaxLayersPerGuest,
           layersUsed: 0
         });
@@ -330,7 +330,7 @@ export class CollabSession {
 
     peer.on('open', () => {
       if (this.destroyed) return;
-      this.callbacks.onStatus?.(`Ruang bersama aktif (${this.roomCode})`);
+      this.callbacks.onStatus?.(`Shared room active (${this.roomCode})`);
       this.callbacks.onPeersChanged?.(this.getPeersList());
     });
 
@@ -347,7 +347,7 @@ export class CollabSession {
 
       const guest: ConnectedGuest = {
         id: conn.peer,
-        name: 'Kolaborator',
+        name: 'Collaborator',
         conn,
         authenticated: false,
         layerQuota: opts.maxLayersPerGuest,
@@ -375,7 +375,7 @@ export class CollabSession {
             guest.authenticated = true;
             await this.sendWelcomeToGuest(guest);
           } else {
-            conn.send({ type: 'auth-fail', message: 'Password salah!' });
+            conn.send({ type: 'auth-fail', message: 'Incorrect password!' });
             setTimeout(() => conn.close(), 300);
           }
           return;
@@ -426,7 +426,7 @@ export class CollabSession {
 
     peer.on('error', (err) => {
       if (this.destroyed) return;
-      this.callbacks.onError?.(`Koneksi ruang error: ${err?.message || 'PeerJS'}`);
+      this.callbacks.onError?.(`Room connection error: ${err?.message || 'PeerJS'}`);
     });
   }
 
@@ -494,7 +494,7 @@ export class CollabSession {
       if (msg.type === 'sse-need-auth') {
         const pw = await askPassword();
         if (pw === null) {
-          this.callbacks.onError?.('Dibatalkan (password diperlukan).');
+          this.callbacks.onError?.('Cancelled (password required).');
           this.destroy();
           return;
         }
@@ -503,7 +503,7 @@ export class CollabSession {
         return;
       }
       if (msg.type === 'sse-auth-fail') {
-        this.callbacks.onError?.('Password salah!');
+        this.callbacks.onError?.('Incorrect password!');
         this.destroy();
         return;
       }
@@ -513,7 +513,7 @@ export class CollabSession {
         this.myLayerQuota = Number(msg.myQuota) || 2;
         this.callbacks.onWelcome?.(msg.snapshot as CollabSnapshot, this.myLayerQuota, msg.peers || []);
         this.callbacks.onPeersChanged?.(msg.peers || []);
-        this.callbacks.onStatus?.(`Terhubung (Cross-Device) ke ${this.roomCode}`);
+        this.callbacks.onStatus?.(`Connected (Cross-Device) to ${this.roomCode}`);
         return;
       }
       if (msg.type === 'peers') {
@@ -525,14 +525,14 @@ export class CollabSession {
 
     this.sseFallbackTimer = window.setTimeout(() => {
       if (!this.destroyed && !this.welcomeReceived && !this.hostConn?.open) {
-        this.callbacks.onStatus?.(`Menghubungkan lintas jaringan ke ${this.roomCode}...`);
+        this.callbacks.onStatus?.(`Connecting across networks to ${this.roomCode}...`);
         void trySseFallbackJoin('');
       }
     }, 2400);
 
     peer.on('open', () => {
       if (this.destroyed) return;
-      this.callbacks.onStatus?.(`Menghubungkan ke ruang ${this.roomCode}...`);
+      this.callbacks.onStatus?.(`Connecting to room ${this.roomCode}...`);
       const conn = peer.connect(`${ROOM_PEER_PREFIX}${this.roomCode}`, { reliable: true });
       this.hostConn = conn;
 
@@ -545,14 +545,14 @@ export class CollabSession {
         if (!msg || typeof msg !== 'object') return;
 
         if (msg.type === 'room-full') {
-          this.callbacks.onError?.(`Ruang penuh (maks ${msg.max} kolaborator agar tidak lag).`);
+          this.callbacks.onError?.(`Room is full (max ${msg.max} collaborators).`);
           this.destroy();
           return;
         }
         if (msg.type === 'need-auth') {
           const pw = await askPassword();
           if (pw === null) {
-            this.callbacks.onError?.('Dibatalkan (password diperlukan).');
+            this.callbacks.onError?.('Cancelled (password required).');
             this.destroy();
             return;
           }
@@ -561,7 +561,7 @@ export class CollabSession {
           return;
         }
         if (msg.type === 'auth-fail') {
-          this.callbacks.onError?.(msg.message || 'Password salah!');
+          this.callbacks.onError?.(msg.message || 'Incorrect password!');
           this.destroy();
           return;
         }
@@ -570,7 +570,7 @@ export class CollabSession {
           this.myLayerQuota = Number(msg.myQuota) || 2;
           this.callbacks.onWelcome?.(msg.snapshot as CollabSnapshot, this.myLayerQuota, msg.peers || []);
           this.callbacks.onPeersChanged?.(msg.peers || []);
-          this.callbacks.onStatus?.(`Terhubung ke ruang ${this.roomCode}`);
+          this.callbacks.onStatus?.(`Connected to room ${this.roomCode}`);
           return;
         }
         if (msg.type === 'peers') {
@@ -587,7 +587,7 @@ export class CollabSession {
       });
 
       conn.on('close', () => {
-        if (!this.destroyed) this.callbacks.onStatus?.('Koneksi ke pembuat artboard terputus');
+        if (!this.destroyed) this.callbacks.onStatus?.('Disconnected from artboard host');
       });
       conn.on('error', () => {
         if (!this.destroyed && !this.welcomeReceived) {
@@ -609,9 +609,9 @@ export class CollabSession {
     else if (msg.type === 'layer-add') this.callbacks.onRemoteLayerAdd?.(fromId, msg.name, msg.ownerId, msg.ownerName);
     else if (msg.type === 'layer-clear') this.callbacks.onRemoteLayerClear?.(fromId, msg.layerIndex);
     else if (msg.type === '3d-stroke') this.callbacks.onRemote3DSync?.(fromId, msg.payload);
-    else if (msg.type === 'cursor') this.callbacks.onRemoteCursor?.(fromId, msg.name || 'Kolaborator', Number(msg.x) || 0, Number(msg.y) || 0, msg.color || '#0076fd');
-    else if (msg.type === 'chat') this.callbacks.onChatMessage?.(fromId, msg.name || 'Kolaborator', String(msg.text || ''), Number(msg.ts) || Date.now());
-    else if (msg.type === 'title-update') this.callbacks.onTitleUpdated?.(String(msg.title || 'Artboard Bersama'));
+    else if (msg.type === 'cursor') this.callbacks.onRemoteCursor?.(fromId, msg.name || 'Collaborator', Number(msg.x) || 0, Number(msg.y) || 0, msg.color || '#0076fd');
+    else if (msg.type === 'chat') this.callbacks.onChatMessage?.(fromId, msg.name || 'Collaborator', String(msg.text || ''), Number(msg.ts) || Date.now());
+    else if (msg.type === 'title-update') this.callbacks.onTitleUpdated?.(String(msg.title || 'Shared Artboard'));
   }
 
   private relayFrom(senderPeerId: string, msg: Record<string, any>): void {

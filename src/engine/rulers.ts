@@ -46,12 +46,12 @@ export interface RulerMeta {
 }
 
 export const RULER_LIST: RulerMeta[] = [
-  { kind: 'straight', label: 'Mistar Panjang', shortLabel: 'Panjang', desc: 'Penggaris lurus cm/mm presisi + snap garis' },
-  { kind: 'circle', label: 'Mistar Bulat', shortLabel: 'Bulat', desc: 'Busur 360° & jangka lingkaran + snap busur' },
-  { kind: 'luban', label: 'Mistar Fengshui Panjang', shortLabel: 'Lu Ban', desc: 'Lu Ban Chi 42.9cm (8 bagian Cai–Ben) + snap' },
-  { kind: 'luopan', label: 'Mistar Fengshui Bulat', shortLabel: 'Luo Pan', desc: 'Kompas Bagua 8 Trigram & 24 Gunung + snap' },
-  { kind: 'triangle', label: 'Mistar Segitiga Siku', shortLabel: 'Segitiga', desc: 'Penggaris siku 45°/90° + snap 3 sisi' },
-  { kind: 'golden', label: 'Mistar Golden Ratio', shortLabel: 'Phi 1.618', desc: 'Rasio Emas φ 1:1.618 & spiral + snap frame' },
+  { kind: 'straight', label: 'Straight Ruler', shortLabel: 'Ruler', desc: 'Precision cm/mm straightedge + line snap' },
+  { kind: 'circle', label: 'Circle Protractor', shortLabel: 'Circle', desc: '360° protractor & compass + arc snap' },
+  { kind: 'luban', label: 'Lu Ban Fengshui Ruler', shortLabel: 'Lu Ban', desc: 'Lu Ban Chi 42.9cm (8 Cai–Ben luck zones) + snap' },
+  { kind: 'luopan', label: 'Luo Pan Fengshui Compass', shortLabel: 'Luo Pan', desc: 'Bagua 8 Trigram & 24 Mountain compass + snap' },
+  { kind: 'triangle', label: 'Set Square Triangle', shortLabel: 'Triangle', desc: '45°/90° drafting triangle + 3-edge snap' },
+  { kind: 'golden', label: 'Golden Ratio Guide', shortLabel: 'Phi 1.618', desc: 'Golden Ratio φ 1:1.618 & spiral + frame snap' },
 ];
 
 export function createDefaultRulerState(): RulerState {

@@ -488,7 +488,7 @@ export class SketchApp {
     });
     this.getEl('tool-smudge').addEventListener('click', () => {
       this.setToolMode('smudge');
-      this.showToast('Smudge mode aktif');
+      this.showToast('Smudge mode active');
     });
     this.getEl('tool-eraser').addEventListener('click', () => {
       this.setToolMode('eraser');
@@ -968,7 +968,7 @@ export class SketchApp {
 
     if (e.pointerType === 'pen' && !this.notifiedPen) {
       this.notifiedPen = true;
-      this.showToast('Stylus / Apple Pencil terdeteksi (Pressure + Tilt aktif)');
+      this.showToast('Stylus / Apple Pencil detected (Pressure + Tilt active)');
     }
 
     const pos = this.clientToCanvas(e.clientX, e.clientY, e.pointerType);
@@ -1412,25 +1412,25 @@ export class SketchApp {
     this.sheetPanelEl.innerHTML = `
       <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Brush Library (${Object.keys(ALL_BRUSH_PRESETS).length} Kuas • ${PROCRAFT_SETS.length + 1} Set)</h3>
+        <h3 class="sheet-title">Brush Library (${Object.keys(ALL_BRUSH_PRESETS).length} Brushes • ${PROCRAFT_SETS.length + 1} Sets)</h3>
         <button class="pc-round-btn" id="close-sheet">✓</button>
       </div>
-      <input type="text" id="brush-search" value="${this.brushSearchQuery}" placeholder="Cari kuas (mis. Pangolin, Soft, Ink, Charcoal)..." style="width:100%;padding:8px 12px;border-radius:12px;border:none;background:var(--pc-field);color:var(--pc-title);font-size:13px;margin-bottom:10px" />
+      <input type="text" id="brush-search" value="${this.brushSearchQuery}" placeholder="Search brushes (e.g. Pencil, Soft, Ink, Charcoal)..." style="width:100%;padding:8px 12px;border-radius:12px;border:none;background:var(--pc-field);color:var(--pc-title);font-size:13px;margin-bottom:10px" />
       <div class="pc-tabs" style="margin-bottom:10px">${setTabsHtml}</div>
-      <div class="grid-brushes" style="max-height:210px;overflow-y:auto">${cards || '<div style="grid-column:span 2;text-align:center;color:var(--pc-row-text);padding:16px">Tidak ditemukan</div>'}</div>
+      <div class="grid-brushes" style="max-height:210px;overflow-y:auto">${cards || '<div style="grid-column:span 2;text-align:center;color:var(--pc-row-text);padding:16px">No brushes found</div>'}</div>
       ${flowerRow}
       <div class="pc-card-group" style="margin-top:12px">
         <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:6px">
           <div style="display:flex;justify-content:space-between">
-            <span>Drawing Pad (Uji Kuas)</span>
+            <span>Drawing Pad (Test Brush)</span>
             <button class="pc-pill-btn" id="pad-clear" style="padding:3px 8px;font-size:11px">Clear Pad</button>
           </div>
           <canvas id="studio-pad" width="420" height="110" style="width:100%;height:96px;border-radius:12px;background:#161616;touch-action:none"></canvas>
         </div>
-        <div class="setting-row"><span>Thinning (Tebal-Tipis)</span><input type="range" id="st-thin" min="0" max="1" step="0.05" value="${this.customThinning}" /></div>
-        <div class="setting-row"><span>Stabilization (Bobot / Anti-Goyang)</span><input type="range" id="st-stab" min="0" max="1" step="0.05" value="${this.thumbSettings.stabilization}" /></div>
-        <div class="setting-row"><span>Streamline (Kehalusan)</span><input type="range" id="st-stream" min="0" max="0.9" step="0.05" value="${this.customStreamline}" /></div>
-        <div class="setting-row"><span>Taper (Ujung Runcing)</span><input type="range" id="st-taper" min="0" max="40" step="2" value="${this.customTaper}" /></div>
+        <div class="setting-row"><span>Thinning (Taper / Pressure)</span><input type="range" id="st-thin" min="0" max="1" step="0.05" value="${this.customThinning}" /></div>
+        <div class="setting-row"><span>Stabilization (Weight / Anti-Shake)</span><input type="range" id="st-stab" min="0" max="1" step="0.05" value="${this.thumbSettings.stabilization}" /></div>
+        <div class="setting-row"><span>Streamline (Smoothing)</span><input type="range" id="st-stream" min="0" max="0.9" step="0.05" value="${this.customStreamline}" /></div>
+        <div class="setting-row"><span>Taper (Pointed Ends)</span><input type="range" id="st-taper" min="0" max="40" step="2" value="${this.customTaper}" /></div>
       </div>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
@@ -1440,7 +1440,7 @@ export class SketchApp {
       this.currentProjectTitle = nextTitle;
       this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
       void this.persistNow();
-      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+      this.showToast(`Artboard name updated: ${nextTitle}`);
     });
 
     // Render preview gelombang S-curve ProCraft pada setiap kartu kuas
@@ -1559,7 +1559,7 @@ export class SketchApp {
 
   private colorTab: 'wheel' | 'oklch' | 'harmony' | 'world' = 'wheel';
   private harmonyMode: HarmonyKind = 'triadic';
-  private worldColorGroup = 'Semua';
+  private worldColorGroup = 'All';
   private worldColorQuery = '';
   private prevColor = '#111827';
   private recentColors: string[] = ['#111827', '#e32636', '#120a8f', '#f8b500', '#40826d'];
@@ -1610,8 +1610,8 @@ export class SketchApp {
             <input type="file" id="photo-palette-input" accept="image/*" style="max-width:170px;font-size:11px" />
           </div>
           <div class="setting-row">
-            <span>Ekspor Palet (.swatches)</span>
-            <button class="pc-pill-btn" id="btn-export-swatches">Ekspor</button>
+            <span>Export Palette (.swatches)</span>
+            <button class="pc-pill-btn" id="btn-export-swatches">Export</button>
           </div>
         </div>
       `;
@@ -1682,10 +1682,10 @@ export class SketchApp {
         </button>
       `;
     } else {
-      const groups = ['Semua', 'Pigmen Klasik', 'Jepang', 'Nusantara', 'Permata & Alam'];
+      const groups = ['All', 'Classic Pigments', 'Japanese', 'Nusantara', 'Gems & Nature'];
       const q = this.worldColorQuery.trim().toLowerCase();
       const filtered = WORLD_COLORS.filter((w) => {
-        const gOk = this.worldColorGroup === 'Semua' || w.group === this.worldColorGroup;
+        const gOk = this.worldColorGroup === 'All' || w.group === this.worldColorGroup;
         const qOk = !q || w.name.toLowerCase().includes(q) || w.group.toLowerCase().includes(q);
         return gOk && qOk;
       });
@@ -1720,7 +1720,7 @@ export class SketchApp {
       <div class="sheet-grabber"></div>
       <div class="sheet-header">
         <div class="clr-live-head">
-          <div class="clr-split-pill" title="Kiri: Sebelumnya (klik untuk kembali) | Kanan: Aktif">
+          <div class="clr-split-pill" title="Left: Previous (click to revert) | Right: Active">
             <button class="clr-split-half" id="clr-prev-box" style="background:${this.prevColor}" data-hex="${this.prevColor}"></button>
             <span class="clr-split-half" id="clr-live-box" style="background:${this.activeColor}"></span>
           </div>
@@ -1738,7 +1738,7 @@ export class SketchApp {
         <button class="pc-tab-btn ${this.colorTab === 'world' ? 'active' : ''}" data-ctab="world">Dunia (${WORLD_COLORS.length})</button>
       </div>
       ${tabBody}
-      <div class="clr-section-label" style="margin-top:10px">Riwayat Warna</div>
+      <div class="clr-section-label" style="margin-top:10px">Color History</div>
       <div class="swatch-grid" style="margin-bottom:4px">${recentHtml}</div>
     `;
 
@@ -1749,7 +1749,7 @@ export class SketchApp {
       this.currentProjectTitle = nextTitle;
       this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
       void this.persistNow();
-      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+      this.showToast(`Artboard name updated: ${nextTitle}`);
     });
     this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-ctab]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1781,16 +1781,16 @@ export class SketchApp {
           this.paletteColors = parsed.slice(0, 30);
           this.applyColor(this.paletteColors[0]);
           this.renderColorsSheet();
-          this.showToast(`${this.paletteColors.length} warna dimuat`);
+          this.showToast(`${this.paletteColors.length} colors loaded`);
         } else {
-          this.showToast('Format warna tidak dikenali');
+          this.showToast('Unrecognized color format');
         }
       });
       this.getEl('btn-export-swatches').addEventListener('click', () => {
         const zipBytes = buildSwatchesZip('Sketch Palette', this.paletteColors);
         const blob = new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' });
         this.downloadBlob(blob, `${slugifyFilename('Sketch Palette')}.swatches`);
-        this.showToast('.swatches diekspor');
+        this.showToast('.swatches exported');
       });
       (this.getEl('photo-palette-input') as HTMLInputElement).addEventListener(
         'change',
@@ -1802,7 +1802,7 @@ export class SketchApp {
             this.paletteColors = colors;
             this.applyColor(colors[0]);
             this.renderColorsSheet();
-            this.showToast(`${colors.length} warna diekstrak`);
+            this.showToast(`${colors.length} colors extracted`);
           }
         }
       );
@@ -2063,7 +2063,7 @@ export class SketchApp {
       this.currentProjectTitle = nextTitle;
       this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
       void this.persistNow();
-      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+      this.showToast(`Artboard name updated: ${nextTitle}`);
     });
     (this.getEl('rng-layer-op') as HTMLInputElement).addEventListener('input', (e) => {
       if (!this.canEditActiveLayer()) return;
@@ -2195,7 +2195,7 @@ export class SketchApp {
         <div class="pc-card-group">
           <div class="setting-row"><span>Insert a Photo to Active Layer</span><input type="file" id="act-insert-photo" accept="image/*" style="max-width:170px;font-size:11px" /></div>
           <div class="setting-row"><span>Add Text (Teks ke Kanvas)</span><button class="pc-action-btn" id="act-add-text">Add Text</button></div>
-          <div class="setting-row"><span>Bucket Fill Mode (Ember Cat)</span><button class="pc-action-btn" id="act-fill">Aktifkan</button></div>
+          <div class="setting-row"><span>Bucket Fill Mode</span><button class="pc-action-btn" id="act-fill">Enable</button></div>
           <div class="setting-row"><span>Clear Active Layer</span><button class="pc-pill-btn" id="act-clear" style="color:var(--pc-danger)">Clear</button></div>
         </div>
       `;
@@ -2220,13 +2220,13 @@ export class SketchApp {
             </select>
           </div>
           <div class="setting-row">
-            <span>Mistar &amp; Kompas</span>
+            <span>Rulers &amp; Compass</span>
             <select id="sel-ruler" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:6px">
               <option value="none" ${this.rulerState.kind === 'none' ? 'selected' : ''}>Off</option>
               ${RULER_LIST.map((r) => `<option value="${r.kind}" ${this.rulerState.kind === r.kind ? 'selected' : ''}>${r.label}</option>`).join('')}
             </select>
           </div>
-          <div class="setting-row"><span>Snap Magnetik Mistar</span><input type="checkbox" id="chk-ruler-snap" ${this.rulerState.snapEnabled ? 'checked' : ''} /></div>
+          <div class="setting-row"><span>Magnetic Ruler Snap</span><input type="checkbox" id="chk-ruler-snap" ${this.rulerState.snapEnabled ? 'checked' : ''} /></div>
           <div class="setting-row"><span>Animation Onion Skin</span><input type="checkbox" id="chk-onion" ${this.layers.onionSkin ? 'checked' : ''} /></div>
           <div class="setting-row"><span>Reference Picture Window</span><input type="file" id="act-ref-photo" accept="image/*" style="max-width:170px;font-size:11px" /></div>
           <div class="setting-row">
@@ -2281,7 +2281,7 @@ export class SketchApp {
           </div>
           <div class="setting-row"><span>Stabilizer (One-Euro)</span><input type="range" id="rng-stab" min="0" max="1" step="0.05" value="${this.thumbSettings.stabilization}" /></div>
           <div class="setting-row"><span>Zen Ambient Synth</span><input type="checkbox" id="chk-zen-music" ${this.zenMusicEnabled ? 'checked' : ''} /></div>
-          <div class="setting-row"><span>Suara & Getar Tekstur Kuas</span><input type="checkbox" id="chk-tactile-feedback" ${this.tactile.isEnabled() ? 'checked' : ''} /></div>
+          <div class="setting-row"><span>Brush Friction Audio &amp; Haptics</span><input type="checkbox" id="chk-tactile-feedback" ${this.tactile.isEnabled() ? 'checked' : ''} /></div>
         </div>
       `;
     } else {
@@ -2316,7 +2316,7 @@ export class SketchApp {
       this.currentProjectTitle = nextTitle;
       this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
       void this.persistNow();
-      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+      this.showToast(`Artboard name updated: ${nextTitle}`);
     });
     this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-atab]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -2344,7 +2344,7 @@ export class SketchApp {
         this.showToast('Foto ditambahkan ke layer');
       });
       this.getEl('act-add-text').addEventListener('click', () => {
-        const text = window.prompt('Masukkan teks untuk kanvas:');
+        const text = window.prompt('Enter text for canvas:');
         if (!text) return;
         const cx = (-this.transform.tx + this.logicalW * 0.5) / this.transform.scale;
         const cy = (-this.transform.ty + this.logicalH * 0.5) / this.transform.scale;
@@ -2462,7 +2462,7 @@ export class SketchApp {
       });
       (this.getEl('sel-brush-scale') as HTMLSelectElement).addEventListener('change', (e) => {
         this.dynamicBrushScaling = (e.target as HTMLSelectElement).value === 'screen';
-        this.showToast(this.dynamicBrushScaling ? 'Brush ikut zoom (Screen)' : 'Brush tetap (Canvas)');
+        this.showToast(this.dynamicBrushScaling ? 'Brush scales with zoom (Screen)' : 'Brush fixed to canvas (Canvas)');
       });
       (this.getEl('sel-offset') as HTMLSelectElement).addEventListener('change', (e) => {
         this.thumbSettings.offsetMode = (e.target as HTMLSelectElement).value as ThumbOffsetMode;
@@ -2485,7 +2485,7 @@ export class SketchApp {
       (this.getEl('chk-tactile-feedback') as HTMLInputElement).addEventListener('change', (e) => {
         const on = (e.target as HTMLInputElement).checked;
         this.tactile.setEnabled(on);
-        this.showToast(on ? 'Suara & Getar Kuas Aktif' : 'Suara & Getar Kuas Nonaktif');
+        this.showToast(on ? 'Brush Audio & Haptics On' : 'Brush Audio & Haptics Off');
       });
     }
   }
@@ -2515,7 +2515,7 @@ export class SketchApp {
       this.currentProjectTitle = nextTitle;
       this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
       void this.persistNow();
-      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+      this.showToast(`Artboard name updated: ${nextTitle}`);
     });
     this.getEl('btn-apply-adj').addEventListener('click', () => {
       params.hue = Number((this.getEl('adj-h') as HTMLInputElement).value);
@@ -2636,18 +2636,18 @@ export class SketchApp {
       <div class="gallery-header">
         <div class="gallery-wordmark">Sketch</div>
         <div style="display:flex;gap:8px;align-items:center">
-          <button class="pc-pill-btn" id="gal-join-collab" title="Gabung Artboard Bersama" style="height:34px;padding:0 12px;font-size:12px">${pcSvg('users', 14)} Gabung</button>
+          <button class="pc-pill-btn" id="gal-join-collab" title="Join Shared Artboard" style="height:34px;padding:0 12px;font-size:12px">${pcSvg('users', 14)} Gabung</button>
           <button class="pc-round-btn" id="gal-new" title="New Canvas">${pcSvg('plus', 16)}</button>
           <button class="pc-round-btn" id="gal-close" title="Back">${pcSvg('close', 16)}</button>
         </div>
       </div>
       <div class="gal-filter-bar">
-        <button class="gal-filter-btn ${this.galleryFilter === 'all' ? 'active' : ''}" data-gfilter="all">Semua (${list.length})</button>
-        <button class="gal-filter-btn ${this.galleryFilter === 'mine' ? 'active' : ''}" data-gfilter="mine">Punya Saya</button>
-        <button class="gal-filter-btn ${this.galleryFilter === 'shared' ? 'active' : ''}" data-gfilter="shared">${pcSvg('users', 12)} Artboard Bersama</button>
+        <button class="gal-filter-btn ${this.galleryFilter === 'all' ? 'active' : ''}" data-gfilter="all">All (${list.length})</button>
+        <button class="gal-filter-btn ${this.galleryFilter === 'mine' ? 'active' : ''}" data-gfilter="mine">My Artboards</button>
+        <button class="gal-filter-btn ${this.galleryFilter === 'shared' ? 'active' : ''}" data-gfilter="shared">${pcSvg('users', 12)} Shared Artboards</button>
       </div>
-      ${this.galleryFilter === 'shared' || this.galleryFilter === 'all' ? `<div class="open-rooms-section" id="open-rooms-section" style="${this.galleryFilter === 'all' ? 'display:none' : ''}"><div style="font-size:12px;color:var(--pc-gallery-name)">Mencari artboard bersama yang sedang terbuka...</div></div>` : ''}
-      <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div id="gal-empty-state" style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px;cursor:pointer">Belum ada karya di filter ini. Tekan <b>+</b> untuk membuat, atau <b>Gabung</b> untuk masuk artboard bersama.</div>'}</div>
+      ${this.galleryFilter === 'shared' || this.galleryFilter === 'all' ? `<div class="open-rooms-section" id="open-rooms-section" style="${this.galleryFilter === 'all' ? 'display:none' : ''}"><div style="font-size:12px;color:var(--pc-gallery-name)">Looking for active shared artboards...</div></div>` : ''}
+      <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div id="gal-empty-state" style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px;cursor:pointer">Belum ada karya di filter ini. Tekan <b>+</b> untuk membuat, atau <b>Join</b> untuk masuk artboard bersama.</div>'}</div>
       <div class="xfer-modal-backdrop" id="xfer-modal"></div>
     `;
     this.galleryScreenEl.classList.add('open');
@@ -2815,7 +2815,7 @@ export class SketchApp {
         <div class="xfer-header">
           <div>
             <div class="xfer-title">Kanvas Baru</div>
-            <div class="xfer-sub">Pilih mode kanvas untuk karya ini</div>
+            <div class="xfer-sub">Choose a canvas mode for this artwork</div>
           </div>
           <button class="pc-round-btn" id="nc-close">${pcSvg('close', 15)}</button>
         </div>
@@ -2824,7 +2824,7 @@ export class SketchApp {
           <button class="nc-mode-btn active" data-nc-mode="infinity">
             <span class="nc-mode-icon">${pcSvg('infinity', 22)}</span>
             <span class="nc-mode-name">Infinity</span>
-            <span class="nc-mode-desc">Tak terbatas</span>
+            <span class="nc-mode-desc">Infinite</span>
           </button>
           <button class="nc-mode-btn" data-nc-mode="fixed">
             <span class="nc-mode-icon">${pcSvg('canvas', 22)}</span>
@@ -2862,7 +2862,7 @@ export class SketchApp {
         </div>
 
         <div id="nc-anim-section" style="display:none;flex-direction:column;gap:6px">
-          <label class="nc-label">Kecepatan Animasi (FPS)</label>
+          <label class="nc-label">Animation Speed (FPS)</label>
           <select id="nc-fps" class="nc-select">
             <option value="4">4 FPS (Lambat / Sketsa)</option>
             <option value="8" selected>8 FPS (Standar Animasi)</option>
@@ -2872,8 +2872,8 @@ export class SketchApp {
         </div>
 
         <div>
-          <label class="nc-label">Nama Artboard</label>
-          <input type="text" id="nc-title" value="Artwork ${nextIdx}" placeholder="Nama artboard..." class="nc-input" />
+          <label class="nc-label">Artboard Name</label>
+          <input type="text" id="nc-title" value="Artwork ${nextIdx}" placeholder="Artboard name..." class="nc-input" />
         </div>
 
         <div class="nc-collab-box">
@@ -2883,16 +2883,16 @@ export class SketchApp {
           </label>
           <div id="nc-collab-opts" style="display:none;flex-direction:column;gap:8px;margin-top:8px">
             <div>
-              <label class="nc-label">Nama Anda (Pembuat)</label>
-              <input type="text" id="nc-collab-owner" value="${getDeviceLabel()}" placeholder="Masukkan nama Anda..." class="nc-input" />
+              <label class="nc-label">Your Name (Host)</label>
+              <input type="text" id="nc-collab-owner" value="${getDeviceLabel()}" placeholder="Enter your name..." class="nc-input" />
             </div>
             <div>
               <label class="nc-label">Kunci Password (opsional, kosongkan jika bebas)</label>
-              <input type="password" id="nc-collab-pw" placeholder="Masukkan password ruang..." class="nc-input" />
+              <input type="password" id="nc-collab-pw" placeholder="Enter room password..." class="nc-input" />
             </div>
             <div class="nc-dim-row">
               <div>
-                <label class="nc-label">Batas Layer / Orang</label>
+                <label class="nc-label">Max Layers / Person</label>
                 <input type="number" id="nc-collab-lmax" min="1" max="20" value="2" class="nc-input" />
               </div>
               <div>
@@ -2904,7 +2904,7 @@ export class SketchApp {
         </div>
 
         <button class="pc-pill-btn xfer-primary-btn" id="nc-create" style="width:100%;justify-content:center;height:44px">
-          ${pcSvg('plus', 16)} Buat Kanvas
+          ${pcSvg('plus', 16)} Create Canvas
         </button>
       </div>
     `;
@@ -2958,7 +2958,7 @@ export class SketchApp {
       if (isCollab) {
         const ownerName = collabOwnerEl.value.trim();
         if (!ownerName) {
-          this.showToast('Masukkan nama Anda terlebih dahulu');
+          this.showToast('Please enter your name first');
           return;
         }
         setDeviceLabel(ownerName);
@@ -3120,7 +3120,7 @@ export class SketchApp {
     this.sheetPanelEl.innerHTML = `
       <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Opsi Frame ${idx + 1}</h3>
+        <h3 class="sheet-title">Frame ${idx + 1} Options</h3>
         <button class="pc-round-btn" id="close-sheet">${pcSvg('check', 15)}</button>
       </div>
       <div class="pc-card-group">
@@ -3129,7 +3129,7 @@ export class SketchApp {
           <input type="range" id="af-hold" min="1" max="8" step="1" value="${hold}" />
         </div>
         <div class="setting-row">
-          <span>Peran Layer</span>
+          <span>Layer Role</span>
           <div style="display:flex;gap:4px">
             <button class="pc-pill-btn" data-af-role="frame" style="${role === 'frame' ? 'background:var(--pc-accent);color:#fff' : ''}">Frame</button>
             <button class="pc-pill-btn" data-af-role="background" style="${role === 'background' ? 'background:var(--pc-accent);color:#fff' : ''}">BG</button>
@@ -3151,7 +3151,7 @@ export class SketchApp {
       this.currentProjectTitle = nextTitle;
       this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
       void this.persistNow();
-      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+      this.showToast(`Artboard name updated: ${nextTitle}`);
     });
     (this.getEl('af-hold') as HTMLInputElement).addEventListener('input', (e) => {
       const val = Number((e.target as HTMLInputElement).value);
@@ -3213,12 +3213,12 @@ export class SketchApp {
     this.sheetPanelEl.innerHTML = `
       <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Pengaturan Animasi</h3>
+        <h3 class="sheet-title">Animation Settings</h3>
         <button class="pc-round-btn" id="close-sheet">${pcSvg('check', 15)}</button>
       </div>
       <div class="pc-card-group">
         <div class="setting-row">
-          <span>Mode Putar</span>
+          <span>Playback Mode</span>
           <div style="display:flex;gap:4px">
             <button class="pc-pill-btn" data-pm="loop" style="${this.animPlayMode === 'loop' ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('repeat', 14)} Loop</button>
             <button class="pc-pill-btn" data-pm="ping-pong" style="${this.animPlayMode === 'ping-pong' ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('pingpong', 14)} Ping-Pong</button>
@@ -3226,7 +3226,7 @@ export class SketchApp {
           </div>
         </div>
         <div class="setting-row">
-          <span>Kecepatan (${this.animationFps} FPS)</span>
+          <span>Speed (${this.animationFps} FPS)</span>
           <input type="range" id="as-fps" min="2" max="24" step="1" value="${this.animationFps}" />
         </div>
         <div class="setting-row">
@@ -3234,16 +3234,16 @@ export class SketchApp {
           <input type="checkbox" id="as-onion" ${this.layers.onionSkin ? 'checked' : ''} />
         </div>
         <div class="setting-row">
-          <span>Jumlah Frame Onion (${this.layers.onionFrames})</span>
+          <span>Onion Frames (${this.layers.onionFrames})</span>
           <input type="range" id="as-oframes" min="1" max="3" step="1" value="${this.layers.onionFrames}" />
         </div>
         <div class="setting-row">
-          <span>Opasitas Onion (${Math.round(this.layers.onionOpacity * 100)}%)</span>
+          <span>Onion Opacity (${Math.round(this.layers.onionOpacity * 100)}%)</span>
           <input type="range" id="as-oop" min="0.1" max="0.6" step="0.05" value="${this.layers.onionOpacity}" />
         </div>
       </div>
       <button class="pc-pill-btn xfer-primary-btn" id="as-export-video" style="width:100%;justify-content:center;height:44px;margin-top:10px">
-        ${pcSvg('video', 16)} Ekspor Video Animasi (.webm)
+        ${pcSvg('video', 16)} Export Animation Video (.webm)
       </button>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
@@ -3253,7 +3253,7 @@ export class SketchApp {
       this.currentProjectTitle = nextTitle;
       this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
       void this.persistNow();
-      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+      this.showToast(`Artboard name updated: ${nextTitle}`);
     });
     this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-pm]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3286,9 +3286,9 @@ export class SketchApp {
         this.showToast('Merekam video animasi...');
         const blob = await this.layers.exportAnimationVideoBlob(this.animationFps, this.animPlayMode);
         this.downloadBlob(blob, `${slugifyFilename(this.currentProjectTitle)}.webm`);
-        this.showToast('Video .webm berhasil diekspor!');
+        this.showToast('Animation .webm exported!');
       } catch (err) {
-        this.showToast(err instanceof Error ? err.message : 'Gagal ekspor video');
+        this.showToast(err instanceof Error ? err.message : 'Failed to export video');
       }
     });
   }
@@ -3328,7 +3328,7 @@ export class SketchApp {
       <button class="anim-btn" id="anim-add-f" title="Tambah Frame Baru">${pcSvg('plus', 18)}</button>
       <button class="anim-btn" id="anim-dup-f" title="Duplikat Frame">${pcSvg('copy', 17)}</button>
       <button class="anim-btn ${this.layers.onionSkin ? 'playing' : ''}" id="anim-onion" title="Onion Skin (Merah/Hijau)">${pcSvg('onion', 18)}</button>
-      <button class="anim-btn" id="anim-settings" title="Pengaturan Animasi & Ekspor Video">${pcSvg('sliders', 17)}</button>
+      <button class="anim-btn" id="anim-settings" title="Animation Settings & Video Export">${pcSvg('sliders', 17)}</button>
     `;
     bar.classList.add('open');
 
@@ -3396,8 +3396,8 @@ export class SketchApp {
           <button class="pc-round-btn" id="art-act-close">${pcSvg('close', 15)}</button>
         </div>
         <div class="xfer-action-list">
-          <button class="pc-pill-btn xfer-action-btn" id="art-act-send">${pcSvg('send', 16)} Kirim</button>
-          <button class="pc-pill-btn xfer-action-btn" id="art-act-recv">${pcSvg('receive', 16)} Terima</button>
+          <button class="pc-pill-btn xfer-action-btn" id="art-act-send">${pcSvg('send', 16)} Send</button>
+          <button class="pc-pill-btn xfer-action-btn" id="art-act-recv">${pcSvg('receive', 16)} Receive</button>
           <button class="pc-pill-btn xfer-action-btn xfer-danger-btn" id="art-act-del">${pcSvg('trash', 16)} Delete</button>
         </div>
       </div>
@@ -3428,7 +3428,7 @@ export class SketchApp {
   private async openSendTransferModal(projectId: string): Promise<void> {
     const payload = await loadSketchFromDB(projectId);
     if (!payload) {
-      this.showToast('Project tidak ditemukan');
+      this.showToast('Project not found');
       return;
     }
     const modal = document.getElementById('xfer-modal');
@@ -3447,7 +3447,7 @@ export class SketchApp {
       <div class="xfer-card">
         <div class="xfer-header">
           <div>
-            <div class="xfer-title">Kirim Canvas ke Device Lain</div>
+            <div class="xfer-title">Send Canvas to Another Device</div>
             <div class="xfer-sub">"${payload.title}" • ${payload.layers.length} layer (menyeluruh)</div>
           </div>
           <button class="pc-round-btn" id="xfer-close">${pcSvg('close', 15)}</button>
@@ -3455,14 +3455,14 @@ export class SketchApp {
         <div class="xfer-code-box">
           <div class="xfer-code-label">KODE UNIK KONEKSI</div>
           <div class="xfer-code-value" id="xfer-code">------</div>
-          <button class="pc-pill-btn" id="xfer-copy" style="margin-top:8px">${pcSvg('copy', 15)} Salin Kode</button>
+          <button class="pc-pill-btn" id="xfer-copy" style="margin-top:8px">${pcSvg('copy', 15)} Copy Code</button>
         </div>
         <div class="xfer-progress-wrap">
           <div class="xfer-progress-bar"><div class="xfer-progress-fill" id="xfer-fill"></div></div>
           <div class="xfer-status" id="xfer-status">Membuka koneksi kode unik...</div>
         </div>
         <div class="xfer-footer-note">
-          Hanya device yang memasukkan kode unik ini yang dapat terhubung dan menerima seluruh layer canvas.
+          Only a device entering this unique code can connect and receive all canvas layers.
         </div>
         <button class="pc-pill-btn xfer-secondary-btn" id="xfer-pack-export">${pcSvg('save', 15)} Unduh Paket Offline (.sketchpack)</button>
       </div>
@@ -3484,7 +3484,7 @@ export class SketchApp {
       onComplete: () => {
         fillEl.style.width = '100%';
         statusEl.textContent = '✅ Selesai! Seluruh layer berhasil dipindahkan.';
-        this.showToast('Canvas berhasil dikirim!');
+        this.showToast('Canvas sent successfully!');
       },
       onError: (err) => {
         statusEl.textContent = `⚠️ ${err}`;
@@ -3497,7 +3497,7 @@ export class SketchApp {
       if (!session) return;
       try {
         await navigator.clipboard.writeText(session.code);
-        this.showToast(`Kode ${session.code} disalin`);
+        this.showToast(`Code ${session.code} copied`);
       } catch {
         this.showToast(`Kode: ${session.code}`);
       }
@@ -3525,8 +3525,8 @@ export class SketchApp {
       <div class="xfer-card">
         <div class="xfer-header">
           <div>
-            <div class="xfer-title">Terima Canvas dari Device Lain</div>
-            <div class="xfer-sub">Masukkan 6 karakter kode unik dari device pengirim</div>
+            <div class="xfer-title">Receive Canvas from Another Device</div>
+            <div class="xfer-sub">Enter the 6-character code from the sending device</div>
           </div>
           <button class="pc-round-btn" id="xfer-close">${pcSvg('close', 15)}</button>
         </div>
@@ -3559,7 +3559,7 @@ export class SketchApp {
     const startConnect = () => {
       const code = normalizeTransferCode(inputEl.value);
       if (code.length !== 6) {
-        statusEl.textContent = '⚠️ Masukkan tepat 6 karakter kode unik.';
+        statusEl.textContent = '⚠️ Enter the exact 6-character code.';
         return;
       }
       connectBtn.disabled = true;
@@ -3574,7 +3574,7 @@ export class SketchApp {
         },
         onComplete: (proj) => {
           fillEl.style.width = '100%';
-          this.showToast(`Diterima: ${proj.title} (${proj.layers.length} layer)`);
+          this.showToast(`Received: ${proj.title} (${proj.layers.length} layer)`);
           window.setTimeout(() => {
             closeModal();
             void this.openGalleryScreen(false);
@@ -3615,13 +3615,13 @@ export class SketchApp {
       { label: `${pcSvg('redo', 14)} Redo`, fn: () => this.performRedo() },
       { label: `${pcSvg('wand', 14)} Adjust`, fn: () => this.openSheet('adjust') },
       { label: `${pcSvg('bucket', 14)} Fill`, fn: () => { this.setToolMode('fill'); this.showToast('Bucket Fill'); } },
-      { label: `${pcSvg('symmetry', 14)} Simetri`, fn: () => {
+      { label: `${pcSvg('symmetry', 14)} Symmetry`, fn: () => {
         const order: SymmetryMode[] = ['none', 'vertical', 'horizontal', 'quad'];
         this.symmetryMode = order[(order.indexOf(this.symmetryMode) + 1) % order.length];
         this.drawGuidesOverlay();
         this.showToast(`Symmetry: ${this.symmetryMode}`);
       }},
-      { label: `${pcSvg('ruler', 14)} Mistar`, fn: () => {
+      { label: `${pcSvg('ruler', 14)} Rulers`, fn: () => {
         const order: RulerKind[] = ['none', 'straight', 'luban', 'circle', 'luopan', 'triangle', 'golden'];
         const next = order[(order.indexOf(this.rulerState.kind) + 1) % order.length];
         this.setRulerKind(next);
@@ -3836,10 +3836,10 @@ export class SketchApp {
     this.drawGuidesOverlay();
     this.updateRulerHud();
     if (kind === 'none') {
-      this.showToast('Mistar dimatikan');
+      this.showToast('Ruler turned off');
     } else {
       const meta = RULER_LIST.find((r) => r.kind === kind);
-      this.showToast(`${meta?.label || kind} aktif — seret untuk geser/putar`);
+      this.showToast(`${meta?.label || kind} active — drag to move/rotate`);
     }
   }
 
@@ -3864,15 +3864,15 @@ export class SketchApp {
     this.rulerHudEl.innerHTML = `
       <div class="ruler-hud-row">
         <span class="ruler-hud-badge">${pcSvg('ruler', 13)}</span>
-        <select id="hud-ruler-sel" class="ruler-hud-select" title="Pilih Mistar">
+        <select id="hud-ruler-sel" class="ruler-hud-select" title="Select Ruler">
           ${RULER_LIST.map((r) => `<option value="${r.kind}" ${this.rulerState.kind === r.kind ? 'selected' : ''}>${r.shortLabel}</option>`).join('')}
         </select>
         <button class="ruler-hud-btn ${this.rulerState.snapEnabled ? 'active' : ''}" id="hud-ruler-snap" title="Snap Magnetik">${pcSvg('magnet', 13)} Snap</button>
         <button class="ruler-hud-btn" id="hud-ruler-rot0" title="Reset Sudut 0°">${deg}°</button>
-        <button class="ruler-hud-btn" id="hud-ruler-rot45" title="Putar +45°">+45°</button>
-        <button class="ruler-hud-btn" id="hud-ruler-close" title="Tutup Mistar">${pcSvg('close', 13)}</button>
+        <button class="ruler-hud-btn" id="hud-ruler-rot45" title="Rotate +45°">+45°</button>
+        <button class="ruler-hud-btn" id="hud-ruler-close" title="Close Ruler">${pcSvg('close', 13)}</button>
       </div>
-      <div class="ruler-hud-readout" id="ruler-readout">Seret badan mistar untuk geser • Handle ↻ putar • ↔ ukuran</div>
+      <div class="ruler-hud-readout" id="ruler-readout">Drag ruler body to move • ↻ rotate • ↔ resize</div>
     `;
     this.getEl('hud-ruler-sel').addEventListener('change', (e) => {
       this.setRulerKind((e.target as HTMLSelectElement).value as RulerKind);
@@ -3880,7 +3880,7 @@ export class SketchApp {
     this.getEl('hud-ruler-snap').addEventListener('click', () => {
       this.rulerState.snapEnabled = !this.rulerState.snapEnabled;
       this.updateRulerHud();
-      this.showToast(`Snap Mistar: ${this.rulerState.snapEnabled ? 'ON' : 'OFF'}`);
+      this.showToast(`Ruler Snap: ${this.rulerState.snapEnabled ? 'ON' : 'OFF'}`);
     });
     this.getEl('hud-ruler-rot0').addEventListener('click', () => {
       this.rulerState.angle = 0;
@@ -4175,7 +4175,7 @@ export class SketchApp {
       onTitleUpdated: (title: string) => {
         this.currentProjectTitle = title;
         this.scheduleAutoSave();
-        this.showToast(`Nama artboard diubah: ${title}`);
+        this.showToast(`Artboard renamed: ${title}`);
       },
       onQuotaRequest: (req: QuotaRequestItem) => {
         this.pendingQuotaRequests.push(req);
@@ -4183,7 +4183,7 @@ export class SketchApp {
         this.showToast(`${req.guestName} meminta izin maks ${req.requestedMax} layer`);
       },
       onQuotaResult: (approved: boolean, newMax: number) => {
-        this.showToast(approved ? `Izin disetujui! Batas layer Anda sekarang: ${newMax}` : `Permintaan layer ditolak (batas: ${newMax})`);
+        this.showToast(approved ? `Approved! Your layer limit is now: ${newMax}` : `Layer request declined (limit: ${newMax})`);
         this.updateCollabHud();
       },
       onError: (msg: string) => {
@@ -4233,7 +4233,7 @@ export class SketchApp {
     if (!this.collabSession) return true;
     const layer = this.layers.layers[this.layers.activeIndex];
     if (layer?.ownerId && layer.ownerId !== this.collabSession.myId) {
-      this.showToast(`Layer ini milik ${layer.ownerName || 'orang lain'}. Pilih atau buat layer Anda sendiri!`);
+      this.showToast(`This layer belongs to ${layer.ownerName || 'another user'}. Select or create your own layer!`);
       return false;
     }
     return true;
@@ -4253,13 +4253,13 @@ export class SketchApp {
           sec.innerHTML = '';
         } else {
           sec.style.display = 'flex';
-          sec.innerHTML = `<div style="font-size:12px;color:var(--pc-gallery-size);padding:4px 0">Belum ada ruang artboard bersama yang sedang aktif saat ini.</div>`;
+          sec.innerHTML = `<div style="font-size:12px;color:var(--pc-gallery-size);padding:4px 0">No active shared artboards right now.</div>`;
         }
         return;
       }
       sec.style.display = 'flex';
       sec.innerHTML = `
-        <div style="font-size:12px;font-weight:700;color:var(--pc-gallery-title)">Artboard Bersama Sedang Aktif (${rooms.length})</div>
+        <div style="font-size:12px;font-weight:700;color:var(--pc-gallery-title)">Active Shared Artboards (${rooms.length})</div>
         ${rooms
           .map(
             (r) => `
@@ -4269,9 +4269,9 @@ export class SketchApp {
             </div>
             <div style="min-width:0;flex:1">
               <div style="font-size:13px;font-weight:700;color:var(--pc-gallery-title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.title}</div>
-              <div style="font-size:11px;color:var(--pc-gallery-name)">${pcSvg('users', 11)} ${r.activeCount}/${r.maxCollaborators} aktif • ${r.canvasMode} • ${r.hasPassword ? `${pcSvg('lock', 10)} Terkunci` : 'Terbuka'}</div>
+              <div style="font-size:11px;color:var(--pc-gallery-name)">${pcSvg('users', 11)} ${r.activeCount}/${r.maxCollaborators} active • ${r.canvasMode} • ${r.hasPassword ? `${pcSvg('lock', 10)} Locked` : 'Open'}</div>
             </div>
-            <button class="pc-action-btn" data-quick-join="${r.roomCode}" data-has-pw="${r.hasPassword ? '1' : '0'}">${r.hasPassword ? 'Buka' : 'Masuk'}</button>
+            <button class="pc-action-btn" data-quick-join="${r.roomCode}" data-has-pw="${r.hasPassword ? '1' : '0'}">${r.hasPassword ? 'Unlock' : 'Join'}</button>
           </div>`
           )
           .join('')}
@@ -4422,7 +4422,7 @@ export class SketchApp {
         ${pcSvg('chat', 13)}
         ${this.chatUnread > 0 ? `<span class="collab-req-dot">${this.chatUnread}</span>` : ''}
       </button>
-      <button class="collab-hud-btn" id="collab-hud-manage" title="Kelola Artboard Bersama">
+      <button class="collab-hud-btn" id="collab-hud-manage" title="Manage Shared Artboard">
         ${pcSvg('users', 13)}
         <span>${this.collabMeta.roomCode}</span>
         <span class="collab-hud-count">${count}/${this.collabMeta.maxCollaborators}</span>
@@ -4461,7 +4461,7 @@ export class SketchApp {
           </div>`
             )
             .join('')
-        : '<div style="font-size:11px;color:var(--pc-secondary-text);padding:6px 0">Belum ada pesan. Sapa teman kolaborasimu!</div>';
+        : '<div style="font-size:11px;color:var(--pc-secondary-text);padding:6px 0">No messages yet. Say hi to your collaborators!</div>';
 
     box.innerHTML = `
       <div class="collab-chat-hdr">
@@ -4471,7 +4471,7 @@ export class SketchApp {
       <div class="collab-chat-list" id="collab-chat-list">${msgsHtml}</div>
       <div class="collab-chat-form">
         <input type="text" id="collab-chat-input" placeholder="Tulis pesan..." class="nc-input" style="padding:6px 10px;font-size:12px" />
-        <button class="pc-action-btn" id="collab-chat-send" style="padding:6px 12px;font-size:12px">Kirim</button>
+        <button class="pc-action-btn" id="collab-chat-send" style="padding:6px 12px;font-size:12px">Send</button>
       </div>
     `;
     const listEl = document.getElementById('collab-chat-list');
@@ -4497,15 +4497,15 @@ export class SketchApp {
   }
 
   private joinCollabRoomDirect(code: string): void {
-    const name = window.prompt('Masukkan nama Anda untuk masuk ke Artboard Bersama:', getDeviceLabel());
+    const name = window.prompt('Enter your name to join the Shared Artboard:', getDeviceLabel());
     if (!name || !name.trim()) {
-      this.showToast('Nama wajib diisi untuk bergabung');
+      this.showToast('Name is required to join');
       return;
     }
     setDeviceLabel(name.trim());
-    this.showToast(`Masuk ke artboard terbuka ${code} sebagai ${name.trim()}...`);
+    this.showToast(`Joining open artboard ${code} as ${name.trim()}...`);
     this.connectToCollabRoom(code, async () => {
-      const pw = window.prompt('Ruang ini dikunci password. Masukkan password:');
+      const pw = window.prompt('This room is password-locked. Enter password:');
       return pw;
     });
   }
@@ -4601,7 +4601,7 @@ export class SketchApp {
         this.renderAnimTimelineBar();
         this.updateCollabHud();
         void this.persistNow();
-        this.showToast(`Berhasil gabung ruang ${code} (Batas: ${myQuota} layer)`);
+        this.showToast(`Joined room ${code} (Limit: ${myQuota} layers)`);
       },
       onError: (msg: string) => {
         onStatusMsg?.(msg);
@@ -4619,26 +4619,26 @@ export class SketchApp {
       <div class="xfer-card">
         <div class="xfer-header">
           <div>
-            <div class="xfer-title">Gabung Artboard Bersama</div>
-            <div class="xfer-sub">Masukkan kode ruang dari pembuat artboard</div>
+            <div class="xfer-title">Join Shared Artboard</div>
+            <div class="xfer-sub">Enter the room code from the host</div>
           </div>
           <button class="pc-round-btn" id="jc-close">${pcSvg('close', 15)}</button>
         </div>
         <div>
-          <label class="nc-label">Nama Anda (Wajib diisi)</label>
-          <input type="text" id="jc-name" value="${getDeviceLabel()}" placeholder="Masukkan nama Anda..." class="nc-input" />
+          <label class="nc-label">Your Name (Required)</label>
+          <input type="text" id="jc-name" value="${getDeviceLabel()}" placeholder="Enter your name..." class="nc-input" />
         </div>
         <div>
-          <label class="nc-label">Kode Ruang (6 karakter)</label>
+          <label class="nc-label">Room Code (6 karakter)</label>
           <input type="text" id="jc-code" maxlength="6" value="${prefillCode}" placeholder="MISAL: A7K9P2" class="nc-input" style="text-transform:uppercase;letter-spacing:2px;font-weight:700" />
         </div>
         <div id="jc-pw-wrap" style="display:${needPwHint ? 'block' : 'none'}">
-          <label class="nc-label">Password Ruang (Terkunci)</label>
+          <label class="nc-label">Password Ruang (Locked)</label>
           <input type="password" id="jc-pw" placeholder="Masukkan password..." class="nc-input" />
         </div>
         <div id="jc-status" style="font-size:12px;color:var(--pc-secondary-text)"></div>
         <button class="pc-pill-btn xfer-primary-btn" id="jc-connect" style="width:100%;justify-content:center;height:44px">
-          ${pcSvg('users', 16)} Gabung Sekarang
+          ${pcSvg('users', 16)} Join Now
         </button>
       </div>
     `;
@@ -4661,14 +4661,14 @@ export class SketchApp {
 
       const nameVal = (document.getElementById('jc-name') as HTMLInputElement)?.value.trim();
       if (!nameVal) {
-        this.showToast('Masukkan nama Anda terlebih dahulu');
+        this.showToast('Please enter your name first');
         return;
       }
       setDeviceLabel(nameVal);
 
       const code = normalizeTransferCode((document.getElementById('jc-code') as HTMLInputElement).value);
       if (code.length < 6) {
-        this.showToast('Masukkan 6 karakter kode ruang');
+        this.showToast('Enter the 6-character room code');
         return;
       }
       const statusEl = document.getElementById('jc-status')!;
@@ -4681,7 +4681,7 @@ export class SketchApp {
           const pwVal = pwInput?.value?.trim();
           if (pwVal) return pwVal;
           if (pwWrap) pwWrap.style.display = 'block';
-          statusEl.textContent = 'Ruang terkunci. Masukkan password lalu tekan Gabung Sekarang.';
+          statusEl.textContent = 'Ruang terkunci. Masukkan password lalu tekan Join Now.';
           return await new Promise<string | null>((resolve) => {
             pendingPwResolve = resolve;
           });
@@ -4697,13 +4697,13 @@ export class SketchApp {
   private openRequestMoreLayersModal(): void {
     const quota = this.collabSession?.myLayerQuota ?? 2;
     const reqMax = window.prompt(
-      `Batas layer Anda saat ini adalah ${quota} layer.\nMasukkan jumlah maksimal layer baru yang ingin diminta ke Pembuat Artboard:`,
+      `Your current limit is ${quota} layers.\nEnter the new max layer count to request from the Host:`,
       String(quota + 2)
     );
     if (!reqMax) return;
     const n = Math.max(quota + 1, Math.min(30, Number(reqMax) || quota + 1));
     this.collabSession?.requestMoreLayers(n);
-    this.showToast(`Permintaan maks ${n} layer dikirim ke pembuat artboard`);
+    this.showToast(`Requested max ${n} layers from host`);
   }
 
   private openCollabManageModal(): void {
@@ -4736,20 +4736,20 @@ export class SketchApp {
     this.sheetPanelEl.innerHTML = `
       <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Artboard Bersama • ${this.collabMeta.roomCode}</h3>
+        <h3 class="sheet-title">Shared Artboard • ${this.collabMeta.roomCode}</h3>
         <button class="pc-round-btn" id="close-sheet">${pcSvg('check', 15)}</button>
       </div>
       <div class="pc-card-group">
-        ${isHost ? `<div class="setting-row" style="gap:8px"><input type="text" id="collab-edit-title" value="${this.currentProjectTitle}" class="nc-input" style="flex:1;padding:6px 10px;font-size:13px" /><button class="pc-action-btn" id="btn-save-collab-title">${pcSvg('edit', 13)} Ubah Nama</button></div>` : `<div class="setting-row"><span>Nama Artboard</span><b>${this.currentProjectTitle}</b></div>`}
+        ${isHost ? `<div class="setting-row" style="gap:8px"><input type="text" id="collab-edit-title" value="${this.currentProjectTitle}" class="nc-input" style="flex:1;padding:6px 10px;font-size:13px" /><button class="pc-action-btn" id="btn-save-collab-title">${pcSvg('edit', 13)} Rename</button></div>` : `<div class="setting-row"><span>Artboard Name</span><b>${this.currentProjectTitle}</b></div>`}
         <div class="setting-row">
-          <span>Kode Ruang (${this.collabMeta.hasPassword ? 'Terkunci Password' : 'Terbuka'})</span>
-          <button class="pc-action-btn" id="btn-copy-room">${pcSvg('copy', 13)} Salin ${this.collabMeta.roomCode}</button>
+          <span>Room Code (${this.collabMeta.hasPassword ? 'Locked Password' : 'Open'})</span>
+          <button class="pc-action-btn" id="btn-copy-room">${pcSvg('copy', 13)} Copy ${this.collabMeta.roomCode}</button>
         </div>
         <div class="setting-row">
           <span>Status</span>
-          <span>${this.collabSession.getPeerCount()} / ${this.collabMeta.maxCollaborators} orang aktif</span>
+          <span>${this.collabSession.getPeerCount()} / ${this.collabMeta.maxCollaborators} active</span>
         </div>
-        ${!isHost ? `<div class="setting-row"><span>Batas Layer Anda</span><button class="pc-pill-btn" id="btn-req-quota">Minta Tambah (${this.collabSession.myLayerQuota})</button></div>` : ''}
+        ${!isHost ? `<div class="setting-row"><span>Your Layer Limit</span><button class="pc-pill-btn" id="btn-req-quota">Request More (${this.collabSession.myLayerQuota})</button></div>` : ''}
       </div>
       ${reqHtml ? `<div class="pc-card-group"><div style="font-size:12px;font-weight:700;padding:6px 0;color:var(--pc-accent)">Permintaan Izin Layer</div>${reqHtml}</div>` : ''}
       <div class="pc-card-group">${peersHtml || '<div class="setting-row"><span>Menunggu kolaborator...</span></div>'}</div>
@@ -4762,12 +4762,12 @@ export class SketchApp {
       this.currentProjectTitle = nextTitle;
       this.collabSession?.sendEvent({ type: 'title-update', title: nextTitle });
       void this.persistNow();
-      this.showToast(`Nama artboard diperbarui: ${nextTitle}`);
+      this.showToast(`Artboard name updated: ${nextTitle}`);
     });
     document.getElementById('btn-copy-room')?.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(this.collabMeta!.roomCode);
-        this.showToast(`Kode ${this.collabMeta!.roomCode} disalin`);
+        this.showToast(`Code ${this.collabMeta!.roomCode} copied`);
       } catch {
         this.showToast(`Kode ruang: ${this.collabMeta!.roomCode}`);
       }
