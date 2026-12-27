@@ -52,6 +52,52 @@ function inferEngineForSet(setName: string, b: BrushPreset): BrushEngineKind {
     case 'Design':
       if (b.textureUrl === 'grit') return 'pencil';
       return (b.scatter ?? 0) > 0.25 ? 'spray' : 'marker';
+    case 'Grunge':
+      return (b.scatter ?? 0) > 0.2 ? 'spray' : 'charcoal';
+    case 'Street Art':
+      return (b.scatter ?? 0) > 0.15 ? 'spray' : 'marker';
+    case 'Digital':
+      return (b.flow ?? 1) < 0.75 ? 'spray' : 'ink';
+    case 'Creative':
+      return (b.scatter ?? 0) > 0.2 ? 'spray' : 'gouache';
+    case 'Sketching':
+      return 'pencil';
+    case 'Inking':
+      return (b.flow ?? 1) < 0.85 || b.textureUrl === 'acrylic' ? 'sumie' : 'ink';
+    case 'Drawing':
+      return b.textureUrl === 'grit' ? 'pencil' : 'charcoal';
+    case 'Painting':
+      return b.textureUrl === 'acrylic' ? 'oil' : 'gouache';
+    case 'Artistic':
+      return 'oil';
+    case 'Calligraphy':
+      return 'sumie';
+    case 'Airbrushing':
+      return 'spray';
+    case 'Textures':
+      return b.textureUrl === 'grit' ? 'charcoal' : 'pastel';
+    case 'Abstract':
+      return (b.scatter ?? 0) > 0.2 ? 'spray' : 'oil';
+    case 'Charcoals':
+      return 'charcoal';
+    case 'Elements':
+      return (b.scatter ?? 0) > 0.2 ? 'spray' : 'watercolor';
+    case 'Spraypaints':
+      return 'spray';
+    case 'Materials':
+      return 'gouache';
+    case 'Vintage':
+      return 'pastel';
+    case 'Luminance':
+      return 'spray';
+    case 'Industrial':
+      return b.textureUrl === 'grit' ? 'charcoal' : 'marker';
+    case 'Organic':
+      return 'watercolor';
+    case 'Water':
+      return 'watercolor';
+    case 'Earth':
+      return 'charcoal';
     default:
       return 'ink';
   }
