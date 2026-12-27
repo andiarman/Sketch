@@ -2612,7 +2612,7 @@ export class SketchApp {
         close();
         this.galleryScreenEl.classList.remove('open');
         void this.persistNow();
-        this.openSketch3DWorkspace();
+        this.openSketch3DWorkspace(true);
         return;
       }
 
@@ -3604,12 +3604,12 @@ export class SketchApp {
     }, 1800);
   }
 
-  private openSketch3DWorkspace(): void {
+  private openSketch3DWorkspace(fresh = false): void {
     const ws = document.getElementById('sketch3d-workspace');
     if (!ws) return;
     const theme = document.body.classList.contains('theme-light') ? 'light' : 'dark';
     ws.classList.add('open');
-    ws.innerHTML = `<iframe class="sketch3d-frame" src="./spetchpad/index.html?theme=${theme}" allow="fullscreen"></iframe>`;
+    ws.innerHTML = `<iframe class="sketch3d-frame" src="./spetchpad/index.html?theme=${theme}&fresh=${fresh ? '1' : '0'}" allow="fullscreen"></iframe>`;
     const onMsg = (ev: MessageEvent) => {
       if (ev.data && ev.data.type === 'sketch3d-back') {
         window.removeEventListener('message', onMsg);
