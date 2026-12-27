@@ -426,9 +426,7 @@ export class SketchApp {
     }
 
     const dCtx = this.displayCanvas.getContext('2d');
-    const pCtx =
-      this.previewCanvas.getContext('2d', { desynchronized: true }) ??
-      this.previewCanvas.getContext('2d');
+    const pCtx = this.previewCanvas.getContext('2d');
     const gCtx = this.guidesCanvas.getContext('2d');
     if (!dCtx || !pCtx || !gCtx) throw new Error('Canvas 2D tidak didukung');
     this.displayCtx = dCtx;
