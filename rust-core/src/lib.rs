@@ -771,3 +771,40 @@ pub extern "C" fn compute_stroke_points_wasm(
         out[ob + 2] = opacity;
     }
 }
+
+/// Screen-space LOD decimation in Rust WASM for ultra-fast zoom-out rendering.
+/// Input stride = 3 floats: [x, y, pressure]. Writes kept indices into out_idx_ptr (u32)
+/// and returns count of kept points. Always keeps first and last point.
+#[no_mangle]
+pub extern "C" fn decimate_stroke_lod_wasm(
+    in_ptr: *const f32,
+    count: usize,
+    min_dist_sq: f32,
+    out_idx_ptr: *mut u32,
+) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let inp = unsafe { slice::from_raw_parts(in_ptr, count * 3) };
+    let out = unsafe { slice::from_raw_parts_mut(out_idx_ptr, count) };
+    out[0] = 0;
+    if count == 1 {
+        return 1;
+    }
+    let mut kept = 1usize;
+    let mut last_x = inp[0];
+    let mut last_y = inp[1];
+    for i in 1..(count - 1) {
+        let b = i * 3;
+        let dx = inp[b] - last_x;
+        let dy = inp[b + 1] - last_y;
+        if dx * dx + dy * dy >= min_dist_sq {
+            out[kept] = i as u32;
+            kept += 1;
+            last_x = inp[b];
+            last_y = inp[b + 1];
+        }
+    }
+    out[kept] = (count - 1) as u32;
+    kept + 1
+}

@@ -638,7 +638,8 @@ function renderStampStroke(
   preset: BrushPreset,
   color: string,
   engine: Exclude<BrushEngineKind, 'ink' | 'sumie'>,
-  isLast: boolean
+  isLast: boolean,
+  renderScale = 1
 ): void {
   if (samples.length === 0) return;
 
@@ -661,14 +662,15 @@ function renderStampStroke(
 
   const spacingRatio = preset.spacing ?? defaultSpacing[engine];
   const baseSize = Math.max(2, preset.size);
-  const stepDist = Math.max(1.2, baseSize * spacingRatio);
+  const lodStepMul = renderScale < 0.6 ? Math.min(4.5, 1 / Math.max(0.22, renderScale)) : 1;
+  const stepDist = Math.max(1.2, baseSize * spacingRatio * lodStepMul);
   const flow = preset.flow ?? 1;
   const scatter = preset.scatter ?? 0;
   const jitterLateral = preset.jitterLateral ?? 0;
   const jitterSize = preset.jitterSize ?? 0;
   const jitterOpacity = preset.jitterOpacity ?? 0;
-  const grainDepth = preset.grainDepth ?? 0;
-  const wetMix = preset.wetMix ?? 0;
+  const grainDepth = renderScale < 0.5 ? 0 : (preset.grainDepth ?? 0);
+  const wetMix = renderScale < 0.5 ? 0 : (preset.wetMix ?? 0);
 
   // Hitung bounding box stroke untuk offscreen buffer & wet-mix sampling
   let minX = Infinity;
@@ -960,21 +962,64 @@ function renderStampStroke(
  * - Sumi-e -> `perfect-freehand` + goresan dry-brush bristles di tepi
  * - Pencil / Charcoal / Pastel / Watercolor / Oil / Gouache / Marker / Spray -> Stamp, World-Grain & Wet-Mix Engine
  */
+function decimateSamplesForZoom(
+  samples: NormalizedSample[],
+  renderScale: number
+): NormalizedSample[] {
+  if (renderScale >= 0.72 || samples.length <= 16) return samples;
+  const minDist = 1.6 / Math.max(0.04, renderScale);
+  const minDistSq = minDist * minDist;
+  const n = samples.length;
+  const wasm = getWasmCore();
+  if (wasm && typeof wasm.decimate_stroke_lod_wasm === 'function') {
+    const inPtr = wasm.alloc_float_buf(n * 4);
+    const outIdxPtr = inPtr + n * 3 * 4;
+    const inView = new Float32Array(wasm.memory.buffer, inPtr, n * 3);
+    for (let i = 0; i < n; i++) {
+      const b = i * 3;
+      inView[b] = samples[i].x;
+      inView[b + 1] = samples[i].y;
+      inView[b + 2] = samples[i].pressure;
+    }
+    const kept = wasm.decimate_stroke_lod_wasm(inPtr, n, minDistSq, outIdxPtr);
+    const idxView = new Uint32Array(wasm.memory.buffer, outIdxPtr, kept);
+    const out: NormalizedSample[] = new Array(kept);
+    for (let i = 0; i < kept; i++) out[i] = samples[idxView[i]];
+    return out;
+  }
+  const out: NormalizedSample[] = [samples[0]];
+  let lx = samples[0].x;
+  let ly = samples[0].y;
+  for (let i = 1; i < n - 1; i++) {
+    const dx = samples[i].x - lx;
+    const dy = samples[i].y - ly;
+    if (dx * dx + dy * dy >= minDistSq) {
+      out.push(samples[i]);
+      lx = samples[i].x;
+      ly = samples[i].y;
+    }
+  }
+  out.push(samples[n - 1]);
+  return out;
+}
+
 export function renderPerfectFreehandStroke(
   ctx: CanvasRenderingContext2D,
   rawPoints: RawInputPoint[],
   preset: BrushPreset,
   color: string,
   pressureMode: ThumbSettings['pressureMode'],
-  isLast: boolean
+  isLast: boolean,
+  renderScale = 1
 ): void {
   if (rawPoints.length === 0) return;
 
-  const samples = normalizeRawPoints(rawPoints, pressureMode, preset.pressureCurve);
+  const rawSamples = normalizeRawPoints(rawPoints, pressureMode, preset.pressureCurve);
+  const samples = decimateSamplesForZoom(rawSamples, renderScale);
   const engine: BrushEngineKind = preset.isEraser ? 'ink' : (preset.engine ?? 'ink');
 
   if (engine !== 'ink' && engine !== 'sumie') {
-    renderStampStroke(ctx, samples, preset, color, engine, isLast);
+    renderStampStroke(ctx, samples, preset, color, engine, isLast, renderScale);
     return;
   }
 

@@ -736,7 +736,8 @@ export class LayerManager {
     ctx: CanvasRenderingContext2D,
     vectors: VectorStrokeItem[],
     viewBounds: VectorBBox,
-    alphaLock: boolean
+    alphaLock: boolean,
+    renderScale = 1
   ): void {
     for (const item of vectors) {
       if (
@@ -745,6 +746,29 @@ export class LayerManager {
         item.bbox.maxY < viewBounds.minY ||
         item.bbox.minY > viewBounds.maxY
       ) {
+        continue;
+      }
+
+      // LOD micro-dot for strokes smaller than 1.5px on screen when zoomed far out
+      if (
+        item.kind === 'stroke' &&
+        renderScale < 0.35 &&
+        (item.bbox.maxX - item.bbox.minX) * renderScale < 1.5 &&
+        (item.bbox.maxY - item.bbox.minY) * renderScale < 1.5 &&
+        item.points &&
+        item.points.length > 0
+      ) {
+        ctx.save();
+        if (alphaLock && !item.preset?.isEraser) ctx.globalCompositeOperation = 'source-atop';
+        else if (item.preset?.isEraser) ctx.globalCompositeOperation = 'destination-out';
+        ctx.fillStyle = item.preset?.isEraser ? '#000' : item.color;
+        ctx.globalAlpha = Math.max(0.35, item.preset?.maxOpacity ?? 0.8);
+        const p0 = item.points[0];
+        const r = Math.max(0.75 / renderScale, (item.preset?.size ?? 4) * 0.5);
+        ctx.beginPath();
+        ctx.arc(p0.x, p0.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
         continue;
       }
 
@@ -770,7 +794,8 @@ export class LayerManager {
             item.preset,
             item.color,
             this.pressureMode,
-            true
+            true,
+            renderScale
           );
         }
       }
@@ -834,7 +859,7 @@ export class LayerManager {
     drawTarget.setTransform(1, 0, 0, 1, 0, 0);
     drawTarget.clearRect(0, 0, drawW, drawH);
     drawTarget.imageSmoothingEnabled = true;
-    drawTarget.imageSmoothingQuality = 'high';
+    drawTarget.imageSmoothingQuality = fastNav ? 'low' : 'high';
     drawTarget.setTransform(
       transform.scale * this.dpr,
       0,
@@ -844,16 +869,18 @@ export class LayerManager {
       transform.ty * this.dpr
     );
 
-    for (let tx = tx0; tx <= tx1; tx++) {
-      for (let ty = ty0; ty <= ty1; ty++) {
-        const tile = layer.tiles.get(tileKey(tx, ty));
-        if (tile) {
-          drawTarget.drawImage(tile, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
-        }
+    // Sparse tile iteration: O(existing tiles) instead of O(viewport^2) when zoomed far out
+    for (const [key, tile] of layer.tiles.entries()) {
+      const comma = key.indexOf(',');
+      if (comma === -1) continue;
+      const tx = Number(key.slice(0, comma));
+      const ty = Number(key.slice(comma + 1));
+      if (tx >= tx0 && tx <= tx1 && ty >= ty0 && ty <= ty1) {
+        drawTarget.drawImage(tile, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
       }
     }
 
-    this.renderVectorsToContext(drawTarget, layer.vectors, viewBounds, layer.alphaLock);
+    this.renderVectorsToContext(drawTarget, layer.vectors, viewBounds, layer.alphaLock, transform.scale);
     drawTarget.restore();
 
     if (cache) {

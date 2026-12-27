@@ -75,6 +75,12 @@ interface SketchWasmExports {
     maxOpacity: number,
     outPtr: number
   ): void;
+  decimate_stroke_lod_wasm(
+    inPtr: number,
+    count: number,
+    minDistSq: number,
+    outIdxPtr: number
+  ): number;
 }
 
 let wasm: SketchWasmExports | null = null;
@@ -84,7 +90,7 @@ export function initWasmCore(): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
     try {
-      const resp = await fetch('./sketch_core.wasm?v=65', { cache: 'no-cache' });
+      const resp = await fetch('./sketch_core.wasm?v=67', { cache: 'no-cache' });
       if (!resp.ok) return;
       const bytes = await resp.arrayBuffer();
       const { instance } = await WebAssembly.instantiate(bytes, {});
