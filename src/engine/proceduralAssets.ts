@@ -110,6 +110,39 @@ export function applyWorldGrainToBuffer(
 }
 
 /**
+ * Menerapkan fisika grafit pensil 2026 (pressure-bleed + paper heightmap tooth) via Rust WASM.
+ */
+export function applyPencilGraphiteToothToBuffer(
+  ctx: CanvasRenderingContext2D,
+  originX: number,
+  originY: number,
+  depth01: number,
+  pressure01: number
+): void {
+  if (depth01 <= 0.01) return;
+  const wasm = getWasmCore();
+  if (!wasm) return;
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  if (w <= 0 || h <= 0) return;
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const ptr = wasm.alloc_pixel_buf(imgData.data.length);
+  new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length).set(imgData.data);
+  wasm.apply_pencil_graphite_tooth_rgba(
+    ptr,
+    w,
+    h,
+    Math.round(originX),
+    Math.round(originY),
+    depth01,
+    pressure01
+  );
+  imgData.data.set(new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length));
+  ctx.putImageData(imgData, 0, 0);
+}
+
+/**
  * Menghasilkan offscreen stamp sprite 256x256 bertinta `color` untuk 16+ tipe kuas & shape.
  */
 export function getBrushStampSprite(
@@ -136,27 +169,29 @@ export function getBrushStampSprite(
   ctx.fillStyle = '#ffffff';
 
   if (kind === 'pencil') {
-    const grad = ctx.createRadialGradient(half, half, 4, half, half, half * 0.88);
-    grad.addColorStop(0, 'rgba(255,255,255,0.92)');
-    grad.addColorStop(0.55, 'rgba(255,255,255,0.58)');
+    // Inti grafit tajam + mikro-serpihan karbon + pori kertas
+    const grad = ctx.createRadialGradient(half, half, 2, half, half, half * 0.86);
+    grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+    grad.addColorStop(0.38, 'rgba(255,255,255,0.72)');
+    grad.addColorStop(0.75, 'rgba(255,255,255,0.28)');
     grad.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
     ctx.fillStyle = '#ffffff';
-    for (let i = 0; i < 420; i++) {
+    for (let i = 0; i < 520; i++) {
       const ang = rand() * Math.PI * 2;
-      const dist = Math.pow(rand(), 0.72) * half * 0.86;
-      const r = 1.2 + rand() * 3.2;
-      ctx.globalAlpha = 0.35 + rand() * 0.65;
+      const dist = Math.pow(rand(), 0.78) * half * 0.88;
+      const r = 1.0 + rand() * 2.8;
+      ctx.globalAlpha = 0.4 + rand() * 0.6;
       ctx.beginPath();
       ctx.arc(half + Math.cos(ang) * dist, half + Math.sin(ang) * dist, r, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalCompositeOperation = 'destination-out';
-    for (let i = 0; i < 360; i++) {
-      ctx.globalAlpha = 0.28 + rand() * 0.55;
-      ctx.fillRect(rand() * size, rand() * size, 2 + rand() * 5, 2 + rand() * 5);
+    for (let i = 0; i < 420; i++) {
+      ctx.globalAlpha = 0.32 + rand() * 0.58;
+      ctx.fillRect(rand() * size, rand() * size, 1.8 + rand() * 4.2, 1.8 + rand() * 4.2);
     }
   } else if (kind === 'charcoal') {
     for (let i = 0; i < 540; i++) {

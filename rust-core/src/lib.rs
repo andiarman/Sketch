@@ -391,6 +391,54 @@ pub extern "C" fn apply_world_grain_rgba(
     }
 }
 
+/// 2026 Graphite Pencil Pressure-Bleed & Paper Heightmap Tooth:
+/// Light pressure catches only high paper peaks; heavy pressure bleeds into valleys
+/// while preserving micro-tooth sparkle.
+#[no_mangle]
+pub extern "C" fn apply_pencil_graphite_tooth_rgba(
+    ptr: *mut u8,
+    width: i32,
+    height: i32,
+    origin_x: i32,
+    origin_y: i32,
+    depth01: f32,
+    pressure01: f32,
+) {
+    if width <= 0 || height <= 0 || depth01 <= 0.001 {
+        return;
+    }
+    ensure_grain_256();
+    let total = (width as usize) * (height as usize) * 4;
+    let buf = unsafe { slice::from_raw_parts_mut(ptr, total) };
+    let d = depth01.clamp(0.0, 1.0);
+    let p = pressure01.clamp(0.05, 1.0);
+    // Higher pressure lowers the heightmap threshold so graphite bleeds into valleys
+    let threshold = (1.0 - p) * 0.52 * d;
+    let w = width as usize;
+    let h = height as usize;
+
+    unsafe {
+        for y in 0..h {
+            let gy = ((origin_y + y as i32) & 255) as usize;
+            let row_off = y * w;
+            let g_row = gy * 256;
+            for x in 0..w {
+                let idx = (row_off + x) * 4;
+                let a = buf[idx + 3];
+                if a == 0 {
+                    continue;
+                }
+                let gx = ((origin_x + x as i32) & 255) as usize;
+                let tooth = GRAIN_256[g_row + gx] as f32 / 255.0;
+                let contact = ((tooth - threshold) / (1.0 - threshold).max(0.15)).clamp(0.0, 1.0);
+                // Preserve subtle paper valley sparkle even at full pressure
+                let factor = (1.0 - d) + d * contact * (0.65 + 0.35 * p);
+                buf[idx + 3] = ((a as f32) * factor).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn wet_mix_sample_rgba(
     ptr: *const u8,

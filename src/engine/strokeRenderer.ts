@@ -1,6 +1,7 @@
 import { getStroke } from 'perfect-freehand';
 import {
   PROCEDURAL_FLOWERS,
+  applyPencilGraphiteToothToBuffer,
   applyWorldGrainToBuffer,
   drawProceduralFlower,
   getBrushStampSprite,
@@ -128,6 +129,8 @@ function inferEngineForSet(setName: string, b: BrushPreset): BrushEngineKind {
     case 'Creative':
       return (b.scatter ?? 0) > 0.2 ? 'spray' : 'gouache';
     case 'Sketching':
+      if (n.includes('pastel')) return 'pastel';
+      if (n.includes('crayon')) return 'charcoal';
       return 'pencil';
     case 'Inking':
       return (b.flow ?? 1) < 0.85 || b.textureUrl === 'acrylic' ? 'sumie' : 'ink';
@@ -664,6 +667,7 @@ function renderStampStroke(
     angle: number,
     pressure: number,
     tiltFactor: number,
+    tiltAngle: number,
     distAlong: number,
     dabIndex: number
   ) => {
@@ -767,7 +771,14 @@ function renderStampStroke(
     drawCtx.save();
     drawCtx.globalAlpha = alpha;
     drawCtx.translate(px + offX, py + offY);
-    drawCtx.rotate(stampAngle);
+    if (engine === 'pencil' && tiltFactor >= 0.25) {
+      // Anisotropic side-of-the-lead tilt shading aligned with stylus azimuth
+      drawCtx.rotate(tiltAngle);
+      drawCtx.scale(1 + tiltFactor * 1.45, Math.max(0.45, 1 - tiltFactor * 0.45));
+      drawCtx.rotate(stampAngle - tiltAngle);
+    } else {
+      drawCtx.rotate(stampAngle);
+    }
     drawCtx.drawImage(sprite, -dabSize * 0.5, -dabSize * 0.5, dabSize, dabSize);
 
     // Dual-Brush secondary texture pass
@@ -790,7 +801,16 @@ function renderStampStroke(
   let dabIndex = 0;
 
   if (samples.length === 1) {
-    placeDab(samples[0].x, samples[0].y, 0, samples[0].pressure, samples[0].tiltFactor, 0, 0);
+    placeDab(
+      samples[0].x,
+      samples[0].y,
+      0,
+      samples[0].pressure,
+      samples[0].tiltFactor,
+      samples[0].tiltAngle,
+      0,
+      0
+    );
   } else {
     let carry = 0;
     for (let i = 1; i < samples.length; i++) {
@@ -809,7 +829,8 @@ function renderStampStroke(
         const y = a.y + dy * t;
         const pressure = a.pressure + (b.pressure - a.pressure) * t;
         const tiltFactor = a.tiltFactor + (b.tiltFactor - a.tiltFactor) * t;
-        placeDab(x, y, angle, pressure, tiltFactor, cumDist[i - 1] + pos, dabIndex++);
+        const tiltAngle = a.tiltAngle + (b.tiltAngle - a.tiltAngle) * t;
+        placeDab(x, y, angle, pressure, tiltFactor, tiltAngle, cumDist[i - 1] + pos, dabIndex++);
         pos += stepDist;
       }
       carry = pos - segLen;
@@ -818,8 +839,11 @@ function renderStampStroke(
   drawCtx.restore();
 
   if (buf) {
-    // Terapkan World-Space Paper Grain di Rust WASM
-    if (grainDepth > 0.05) {
+    if (engine === 'pencil' && grainDepth > 0.05) {
+      const avgP =
+        samples.reduce((acc, s) => acc + s.pressure, 0) / Math.max(1, samples.length);
+      applyPencilGraphiteToothToBuffer(buf.ctx, bx, by, grainDepth, avgP);
+    } else if (grainDepth > 0.05) {
       applyWorldGrainToBuffer(buf.ctx, bx, by, grainDepth);
     }
     ctx.save();

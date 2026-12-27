@@ -26,6 +26,15 @@ interface SketchWasmExports {
     originY: number,
     depth01: number
   ): void;
+  apply_pencil_graphite_tooth_rgba(
+    ptr: number,
+    width: number,
+    height: number,
+    originX: number,
+    originY: number,
+    depth01: number,
+    pressure01: number
+  ): void;
   wet_mix_sample_rgba(
     ptr: number,
     width: number,
