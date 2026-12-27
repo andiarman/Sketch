@@ -15,6 +15,7 @@ export interface OpenRoomListing {
   activeCount: number;
   maxCollaborators: number;
   hostName: string;
+  previewDataUrl?: string;
   updatedAt: number;
 }
 

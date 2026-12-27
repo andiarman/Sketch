@@ -4085,7 +4085,10 @@ export class SketchApp {
         .map(
           (r) => `
         <div class="open-room-card">
-          <div style="min-width:0">
+          <div class="open-room-thumb">
+            ${r.previewDataUrl ? `<img src="${r.previewDataUrl}" alt="${r.title}" />` : `<span>${pcSvg(r.canvasMode === 'sketch3d' ? 'cube' : 'canvas', 18)}</span>`}
+          </div>
+          <div style="min-width:0;flex:1">
             <div style="font-size:13px;font-weight:700;color:var(--pc-gallery-title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.title}</div>
             <div style="font-size:11px;color:var(--pc-gallery-name)">${pcSvg('users', 11)} ${r.activeCount}/${r.maxCollaborators} aktif • ${r.canvasMode} • ${r.hasPassword ? `${pcSvg('lock', 10)} Terkunci` : 'Terbuka'}</div>
           </div>
@@ -4121,6 +4124,23 @@ export class SketchApp {
       maxCollaborators: meta.maxCollaborators,
       getSnapshot: () => this.buildCollabSnapshot()
     });
+    const capturePreviewThumb = (): string | undefined => {
+      try {
+        if (!this.displayCanvas || this.displayCanvas.width === 0) return undefined;
+        const c = document.createElement('canvas');
+        c.width = 144;
+        c.height = 192;
+        const ctx = c.getContext('2d');
+        if (!ctx) return undefined;
+        ctx.fillStyle = this.layers.backgroundColor || '#ffffff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(this.displayCanvas, 0, 0, c.width, c.height);
+        return c.toDataURL('image/jpeg', 0.62);
+      } catch {
+        return undefined;
+      }
+    };
+
     const announce = () => {
       if (!this.collabSession || !this.collabMeta) return;
       ensureLobbyHostOrAnnounce({
@@ -4131,6 +4151,7 @@ export class SketchApp {
         activeCount: this.collabSession.getPeerCount(),
         maxCollaborators: meta.maxCollaborators,
         hostName: session.myName,
+        previewDataUrl: capturePreviewThumb(),
         updatedAt: Date.now()
       });
     };
