@@ -2601,8 +2601,16 @@ html, body, .btn, button, input, select, #toast {
   -webkit-backdrop-filter: blur(18px);
 }
 
-/* Hide ALL legacy Spetchpad bars, resting status pill & pucks so zero overlap can occur */
-#topbar, #tc, #btbhide, #bhide, #bprims, #sidecol, #sidecol-uw, #uw-side, #lcl-float-group, #sbar, #narrow-bar, #ftp, #nav-card, #ghud, #toast.st-rest {
+/* Hide legacy Spetchpad bars without breaking getBoundingClientRect() */
+#topbar, #bprims {
+  position: fixed !important;
+  top: 8px !important;
+  left: 50% !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  z-index: -1 !important;
+}
+#tc, #btbhide, #bhide, #sidecol, #sidecol-uw, #uw-side, #lcl-float-group, #sbar, #narrow-bar, #ftp, #nav-card, #ghud, #toast.st-rest {
   display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;
@@ -2922,7 +2930,7 @@ body.pc3d-drawing .pc3d-bottom-dock {
   cursor: pointer;
 }
 #prim-bar {
-  top: calc(env(safe-area-inset-top, 0px) + 56px) !important;
+  top: calc(env(safe-area-inset-top, 0px) + 90px) !important;
   left: 50% !important;
   transform: translateX(-50%) !important;
   max-width: calc(100vw - 20px) !important;
@@ -2934,7 +2942,7 @@ body.pc3d-drawing .pc3d-bottom-dock {
   backdrop-filter: blur(22px) !important;
   -webkit-backdrop-filter: blur(22px) !important;
   box-shadow: var(--elev) !important;
-  z-index: 418 !important;
+  z-index: 460 !important;
 }
 #toast,
 #toast.st-rest {
@@ -2945,17 +2953,27 @@ body.pc3d-drawing .pc3d-bottom-dock {
   z-index: 415 !important;
   max-width: calc(100vw - 32px) !important;
 }
-#layers-pop {
-  top: calc(env(safe-area-inset-top, 0px) + 56px) !important;
-  right: 10px !important;
-  left: auto !important;
+#layers-pop,
+#sym-pop,
+#prims-pop,
+#views-pop {
+  top: calc(env(safe-area-inset-top, 0px) + 90px) !important;
+  left: 50% !important;
+  right: auto !important;
+  transform: translateX(-50%) !important;
+  max-width: calc(100vw - 24px) !important;
+  max-height: 62vh !important;
+  overflow-y: auto !important;
   border-radius: 18px !important;
   background: var(--pan) !important;
   border: 1px solid var(--bdr) !important;
   backdrop-filter: blur(22px) !important;
   -webkit-backdrop-filter: blur(22px) !important;
   box-shadow: var(--elev) !important;
-  z-index: 425 !important;
+  z-index: 465 !important;
+}
+#file-modal, #flipbook {
+  z-index: 520 !important;
 }
 #sgizmo, #pgizmo {
   border-radius: 18px !important;
@@ -3225,13 +3243,10 @@ var APP_BUILD='spetchbook-v162';
 </div>
 
 <div class="pc3d-cam-strip">
-  <button class="pc3d-cam-btn" data-cam-view="front">Depan</button>
+  <button class="pc3d-cam-btn active" data-cam-view="front">Depan</button>
   <button class="pc3d-cam-btn" data-cam-view="top">Atas</button>
   <button class="pc3d-cam-btn" data-cam-view="side">Samping</button>
-  <button class="pc3d-cam-btn active" data-cam-view="iso">3D</button>
-  <span class="pc3d-cam-sep"></span>
-  <button class="pc3d-cam-btn" id="pc3d-tpl-btn">Template</button>
-  <button class="pc3d-cam-btn" id="pc3d-help-btn" title="Cara Pakai 3D">?</button>
+  <button class="pc3d-cam-btn" data-cam-view="iso">3D</button>
 </div>
 
 <div class="pc3d-sidebar">
@@ -30670,19 +30685,27 @@ animate();
     }
   });
 
-  // 1-Tap Camera Angle Presets (Depan / Atas / Samping / 3D)
+  // 1-Tap Camera Angle Presets (Depan / Atas / Samping / 3D) — Z-up coordinates + updCam()
   function setCameraAngle(view) {
     document.querySelectorAll('[data-cam-view]').forEach(function(b) {
       b.classList.toggle('active', b.getAttribute('data-cam-view') === view);
     });
     if (typeof cam !== 'undefined') {
-      if (view === 'front') { cam.theta = 0; cam.phi = Math.PI / 2; }
-      else if (view === 'top') { cam.theta = 0; cam.phi = 0.06; }
-      else if (view === 'side') { cam.theta = Math.PI / 2; cam.phi = Math.PI / 2; }
-      else { cam.theta = Math.PI / 4; cam.phi = Math.PI / 3; }
-      if (typeof markViewDirty === 'function') markViewDirty();
+      if (view === 'front') { cam.theta = -Math.PI / 2; cam.phi = Math.PI / 2; }
+      else if (view === 'top') { cam.theta = -Math.PI / 2; cam.phi = 0.05; }
+      else if (view === 'side') { cam.theta = 0; cam.phi = Math.PI / 2; }
+      else { cam.theta = -Math.PI / 4; cam.phi = Math.PI / 3; }
+      if (typeof updCam === 'function') updCam();
+      else if (typeof markViewDirty === 'function') markViewDirty();
     }
   }
+  // Ensure mobile touch = 1-finger draw, 2-finger zoom + orbit
+  setTimeout(function() {
+    if (typeof twoFingerMode !== 'undefined' && twoFingerMode !== 'orbit') {
+      twoFingerMode = 'orbit';
+      if (typeof updateGestLabel === 'function') updateGestLabel();
+    }
+  }, 250);
   document.querySelectorAll('[data-cam-view]').forEach(function(btn) {
     btn.addEventListener('click', function() {
       setCameraAngle(btn.getAttribute('data-cam-view'));
@@ -30858,7 +30881,8 @@ animate();
     var step = function() {
       if (typeof cam !== 'undefined' && typeof cam.theta === 'number') {
         cam.theta += 0.012;
-        if (typeof markViewDirty === 'function') markViewDirty();
+        if (typeof updCam === 'function') updCam();
+        else if (typeof markViewDirty === 'function') markViewDirty();
       } else if (typeof camera !== 'undefined' && typeof THREE !== 'undefined') {
         camera.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.012);
         camera.lookAt(0, 0, 0);
@@ -30925,56 +30949,6 @@ animate();
       this.textContent = open ? 'Sembunyikan' : 'Tampilkan';
     });
   });
-
-  // 1-Tap 3D Starter Templates ("Mulai Cepat 3D")
-  q('pc3d-tpl-btn').addEventListener('click', function() {
-    panel.innerHTML =
-      '<div class="pc3d-grabber"></div>' +
-      '<div class="pc3d-sheet-hdr"><h3 class="pc3d-sheet-title">Template Panduan 3D</h3><button class="pc3d-round-btn" id="pc3d-close-sh">✓</button></div>' +
-      '<div class="pc3d-card-group">' +
-        '<div class="pc3d-row"><div><div style="font-weight:600">Kubus Panduan</div><div style="font-size:11px;color:var(--mut)">Cocok untuk menggambar rumah, kotak, atau mobil</div></div><button class="pc3d-action-btn" data-tpl="box">Pakai</button></div>' +
-        '<div class="pc3d-row"><div><div style="font-weight:600">Bola &amp; Karakter</div><div style="font-size:11px;color:var(--mut)">Panduan dasar menggambar kepala atau figur</div></div><button class="pc3d-action-btn" data-tpl="char">Pakai</button></div>' +
-        '<div class="pc3d-row"><div><div style="font-weight:600">Bidang Lantai / Meja</div><div style="font-size:11px;color:var(--mut)">Alas datar untuk sketsa arsitektur &amp; produk</div></div><button class="pc3d-action-btn" data-tpl="plane">Pakai</button></div>' +
-      '</div>';
-    backdrop.classList.add('open');
-    q('pc3d-close-sh').addEventListener('click', closeSheet);
-    panel.querySelectorAll('[data-tpl]').forEach(function(btn) {
-      btn.addEventListener('click', function() {
-        var tpl = btn.getAttribute('data-tpl');
-        closeSheet();
-        if (tpl === 'box') { var b = q('prim-add-box'); if (b) b.click(); }
-        else if (tpl === 'char') { var s = q('prim-add-sphere'); if (s) s.click(); }
-        else if (tpl === 'plane') { var p = q('prim-add-plane'); if (p) p.click(); }
-        setCameraAngle('iso');
-      });
-    });
-  });
-
-  // Beginner 3-Step Interactive Onboarding Guide
-  function openBeginnerGuide() {
-    panel.innerHTML =
-      '<div class="pc3d-grabber"></div>' +
-      '<div class="pc3d-sheet-hdr"><h3 class="pc3d-sheet-title">Cara Mudah Sketch 3D</h3><button class="pc3d-round-btn" id="pc3d-close-sh">✓</button></div>' +
-      '<div class="pc3d-card-group">' +
-        '<div class="pc3d-onboard-step"><span class="pc3d-step-num">1</span><div><div style="font-weight:600">Gambar Seperti di Kertas</div><div style="font-size:12px;color:var(--mut)">Sentuh &amp; geser 1 jari untuk menggambar di bidang aktif (Depan/Atas/Samping).</div></div></div>' +
-        '<div class="pc3d-onboard-step"><span class="pc3d-step-num">2</span><div><div style="font-weight:600">Putar Ruang 3D Tanpa Salah Coret</div><div style="font-size:12px;color:var(--mut)">Tap tombol <b>Putar</b> di bawah (atau gunakan 2 jari) untuk memutar &amp; zoom objek, atau tap sudut cepat <b>Depan / Atas / Samping / 3D</b>.</div></div></div>' +
-        '<div class="pc3d-onboard-step"><span class="pc3d-step-num">3</span><div><div style="font-weight:600">Mulai Pakai Template Panduan</div><div style="font-size:12px;color:var(--mut)">Bingung mulai dari kanvas kosong? Tap <b>Template</b> di atas untuk memunculkan Kubus atau Bola panduan!</div></div></div>' +
-      '</div>' +
-      '<button class="pc3d-action-btn" id="pc3d-guide-start" style="width:100%;height:40px;border-radius:12px;font-size:13px">Mengerti, Mulai Menggambar!</button>';
-    backdrop.classList.add('open');
-    var finish = function() {
-      try { localStorage.setItem('pc3d_onboarded', '1'); } catch(e) {}
-      closeSheet();
-    };
-    q('pc3d-close-sh').addEventListener('click', finish);
-    q('pc3d-guide-start').addEventListener('click', finish);
-  }
-  q('pc3d-help-btn').addEventListener('click', openBeginnerGuide);
-  try {
-    if (!localStorage.getItem('pc3d_onboarded')) {
-      setTimeout(openBeginnerGuide, 450);
-    }
-  } catch(e) {}
 })();
 </script>
 </body>
