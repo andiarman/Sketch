@@ -157,10 +157,20 @@ export class SketchApp {
     this.setupCanvases();
     this.bindPointerEvents();
     this.bindLifecycleEvents();
-    await this.restoreFromIndexedDB(this.currentProjectId);
-    this.compositeAll();
-    this.updateTopBarState();
-    this.updateSideSlidersUI();
+
+    const hashMatch = window.location.hash.match(/^#canvas=([^&]+)/);
+    if (hashMatch) {
+      this.currentProjectId = decodeURIComponent(hashMatch[1]);
+      await this.restoreFromIndexedDB(this.currentProjectId);
+      this.compositeAll();
+      this.updateTopBarState();
+      this.updateSideSlidersUI();
+    } else {
+      this.compositeAll();
+      this.updateTopBarState();
+      this.updateSideSlidersUI();
+      await this.openGalleryScreen(false);
+    }
   }
 
   private renderShell(): void {
@@ -1017,7 +1027,7 @@ export class SketchApp {
     this.activeSheet = name;
     this.sheetPanelEl.classList.toggle('colours-sheet', name === 'colors');
     this.sheetBackdropEl.classList.add('open');
-    window.history.pushState({ sheet: name }, '');
+    window.history.pushState({ sheet: name }, '', window.location.href);
 
     if (name === 'brushes') this.renderBrushesSheet();
     else if (name === 'colors') this.renderColorsSheet();
@@ -1264,9 +1274,9 @@ export class SketchApp {
       }
     });
     this.getEl('btn-export-swatches').addEventListener('click', () => {
-      const zipBytes = buildSwatchesZip('ProCraft Web Palette', this.paletteColors);
+      const zipBytes = buildSwatchesZip('Sketch Palette', this.paletteColors);
       const blob = new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' });
-      this.downloadBlob(blob, `${slugifyFilename('ProCraft Web Palette')}.swatches`);
+      this.downloadBlob(blob, `${slugifyFilename('Sketch Palette')}.swatches`);
       this.showToast('.swatches diekspor');
     });
     (this.getEl('photo-palette-input') as HTMLInputElement).addEventListener('change', async (e) => {
@@ -1746,8 +1756,11 @@ export class SketchApp {
     });
   }
 
-  private async openGalleryScreen(): Promise<void> {
-    await this.persistNow();
+  private async openGalleryScreen(saveFirst = true): Promise<void> {
+    if (saveFirst) {
+      await this.persistNow();
+    }
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
     const list = await listSketchesFromDB();
     const cardsHtml = await Promise.all(
       list.map(async (item) => {
@@ -1766,23 +1779,27 @@ export class SketchApp {
 
     this.galleryScreenEl.innerHTML = `
       <div class="gallery-header">
-        <div class="gallery-wordmark">ProCraft Web</div>
+        <div class="gallery-wordmark">Sketch</div>
         <div style="display:flex;gap:8px">
           <button class="pc-round-btn" id="gal-new" title="New Canvas">+</button>
           <button class="pc-round-btn" id="gal-close" title="Back">✕</button>
         </div>
       </div>
-      <div class="gallery-grid">${cardsHtml.join('')}</div>
+      <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px">Belum ada karya. Tekan <b>+</b> untuk mulai menggambar.</div>'}</div>
     `;
     this.galleryScreenEl.classList.add('open');
 
-    this.getEl('gal-close').addEventListener('click', () => this.galleryScreenEl.classList.remove('open'));
+    this.getEl('gal-close').addEventListener('click', () => {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#canvas=${encodeURIComponent(this.currentProjectId)}`);
+      this.galleryScreenEl.classList.remove('open');
+    });
     this.getEl('gal-new').addEventListener('click', () => {
       this.currentProjectId = `artwork-${Date.now()}`;
       this.currentProjectTitle = `Artwork ${list.length + 1}`;
       this.layers = new LayerManager(this.logicalW, this.logicalH);
       this.transform = { scale: 1, tx: 0, ty: 0 };
       this.recordedStrokes = [];
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#canvas=${encodeURIComponent(this.currentProjectId)}`);
       this.applyStageTransform();
       this.updateTopBarState();
       this.galleryScreenEl.classList.remove('open');
@@ -1793,7 +1810,7 @@ export class SketchApp {
       del.addEventListener('click', async (e) => {
         e.stopPropagation();
         await deleteSketchFromDB(del.dataset.delId!);
-        void this.openGalleryScreen();
+        void this.openGalleryScreen(false);
       });
     });
 
@@ -1804,6 +1821,7 @@ export class SketchApp {
         this.layers = new LayerManager(this.logicalW, this.logicalH);
         this.transform = { scale: 1, tx: 0, ty: 0 };
         await this.restoreFromIndexedDB(id);
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#canvas=${encodeURIComponent(id)}`);
         this.applyStageTransform();
         this.updateTopBarState();
         this.galleryScreenEl.classList.remove('open');

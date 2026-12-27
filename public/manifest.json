@@ -1,13 +1,13 @@
 {
-  "name": "NoteSketch 13 — Web Sketch",
-  "short_name": "NoteSketch",
-  "description": "Aplikasi sketsa web 120Hz/240Hz untuk browser Android (Redmi Note 13)",
+  "name": "Sketch",
+  "short_name": "Sketch",
+  "description": "Aplikasi sketsa Infinite Canvas untuk browser Android (Redmi Note 13)",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#121212",
-  "theme_color": "#121212",
+  "background_color": "#212121",
+  "theme_color": "#212121",
   "icons": [
     {
       "src": "./icon.svg",
