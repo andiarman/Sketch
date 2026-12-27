@@ -5,7 +5,15 @@ import { LayerManager, parseTileKey } from '../engine/layerManager';
 import { PointFilter2D } from '../engine/oneEuroFilter';
 import { computeStrokePoints } from '../engine/pressure';
 import { detectQuickShape } from '../engine/quickShape';
-import { blobToImage, canvasToBlob, loadSketchFromDB, saveSketchToDB } from '../engine/storage';
+import {
+  DEFAULT_PROJECT_ID,
+  blobToImage,
+  canvasToBlob,
+  deleteSketchFromDB,
+  listSketchesFromDB,
+  loadSketchFromDB,
+  saveSketchToDB
+} from '../engine/storage';
 import {
   BRUSH_PRESETS,
   ZEN_FLOWERS,
@@ -13,7 +21,6 @@ import {
   renderFlowerStroke,
   renderPerfectFreehandStroke
 } from '../engine/strokeRenderer';
-import { ZenAmbientSynth } from '../engine/zenAudio';
 import type {
   BlendMode,
   BrushId,
@@ -25,6 +32,7 @@ import type {
   ThumbOffsetMode,
   ThumbSettings
 } from '../engine/types';
+import { ZenAmbientSynth } from '../engine/zenAudio';
 
 const QUICK_SWATCHES = [
   '#0f172a',
@@ -33,7 +41,7 @@ const QUICK_SWATCHES = [
   '#f59e0b',
   '#22c55e',
   '#3b82f6',
-  '#4b5c92',
+  '#0076fd',
   '#a855f7',
   '#ec4899',
   '#14b8a6',
@@ -41,34 +49,53 @@ const QUICK_SWATCHES = [
   '#78350f'
 ];
 
-type SheetName = 'brushes' | 'colors' | 'layers' | 'settings' | 'export' | 'adjust' | 'transform' | null;
+type SheetName = 'brushes' | 'colors' | 'layers' | 'actions' | 'adjust' | 'transform' | null;
+type ActionsTab = 'add' | 'canvas' | 'share' | 'prefs' | 'help';
+type ToolMode = 'brush' | 'smudge' | 'eraser' | 'fill' | 'select';
 
 export class SketchApp {
   private root: HTMLElement;
   private viewportEl!: HTMLElement;
-  private stageEl!: HTMLElement;
   private displayCanvas!: HTMLCanvasElement;
   private displayCtx!: CanvasRenderingContext2D;
   private previewCanvas!: HTMLCanvasElement;
   private previewCtx!: CanvasRenderingContext2D;
   private guidesCanvas!: HTMLCanvasElement;
   private guidesCtx!: CanvasRenderingContext2D;
+  private clusterEl!: HTMLElement;
+  private dragCardEl!: HTMLElement;
+  private dragCardTitleEl!: HTMLElement;
+  private dragCardValEl!: HTMLElement;
+  private dragCardPreviewEl!: HTMLElement;
+  private galleryScreenEl!: HTMLElement;
   private crosshairEl!: HTMLElement;
   private dropletEl!: HTMLElement;
   private clearWashEl!: HTMLElement;
   private quickMenuBackdropEl!: HTMLElement;
   private toastEl!: HTMLElement;
-  private saveBadgeEl!: HTMLElement;
   private sheetBackdropEl!: HTMLElement;
   private sheetPanelEl!: HTMLElement;
 
   private layers!: LayerManager;
   private logicalW = 0;
   private logicalH = 0;
+  private currentProjectId = DEFAULT_PROJECT_ID;
+  private currentProjectTitle = 'Artwork 1';
 
+  private toolMode: ToolMode = 'brush';
   private activeBrushId: BrushId = 'inking';
-  private isFillTool = false;
-  private isSelectTool = false;
+  private customSize = BRUSH_PRESETS.inking.size;
+  private brushOpacity = 1.0;
+  private customThinning = BRUSH_PRESETS.inking.thinning;
+  private customStreamline = BRUSH_PRESETS.inking.streamline;
+  private activeColor = '#0f172a';
+  private paletteColors = [...QUICK_SWATCHES];
+  private activeFlowerUrl: string = ZEN_FLOWERS[0].url;
+  private zenSynth = new ZenAmbientSynth();
+  private zenMusicEnabled = false;
+  private actionsTab: ActionsTab = 'canvas';
+  private clusterExpanded = true;
+
   private selectionRect: { x: number; y: number; w: number; h: number } | null = null;
   private guideMode: GuideMode = 'none';
   private symmetryMode: SymmetryMode = 'none';
@@ -76,12 +103,7 @@ export class SketchApp {
   private quickShapeTimer: number | null = null;
   private quickShapeSnapped = false;
   private isColorDropping = false;
-  private customSize = BRUSH_PRESETS.inking.size;
-  private activeColor = '#0f172a';
-  private paletteColors = [...QUICK_SWATCHES];
-  private activeFlowerUrl: string = ZEN_FLOWERS[0].url;
-  private zenSynth = new ZenAmbientSynth();
-  private zenMusicEnabled = false;
+
   private thumbSettings: ThumbSettings = {
     offsetMode: 'off',
     offsetX: 0,
@@ -97,11 +119,9 @@ export class SketchApp {
   private activePointers = new Map<number, { x: number; y: number }>();
   private isDrawing = false;
   private rawStroke: RawInputPoint[] = [];
-  private commitDelayTimer: number | null = null;
   private longPressTimer: number | null = null;
   private strokeStartPos = { x: 0, y: 0 };
 
-  // Multi-touch tracking
   private lastPinchDist = 0;
   private lastPinchMid = { x: 0, y: 0 };
   private maxFingersInGesture = 0;
@@ -129,9 +149,10 @@ export class SketchApp {
     this.setupCanvases();
     this.bindPointerEvents();
     this.bindLifecycleEvents();
-    await this.restoreFromIndexedDB();
+    await this.restoreFromIndexedDB(this.currentProjectId);
     this.compositeAll();
     this.updateTopBarState();
+    this.updateSideSlidersUI();
   }
 
   private renderShell(): void {
@@ -143,86 +164,120 @@ export class SketchApp {
           <canvas id="guides-canvas"></canvas>
         </div>
       </div>
+
       <div class="thumb-crosshair" id="thumb-crosshair"></div>
       <div class="color-droplet" id="color-droplet"></div>
       <div class="clear-wash-overlay" id="clear-wash"></div>
       <div class="toast" id="toast"></div>
       <div class="quick-menu-backdrop" id="quick-menu-backdrop"></div>
 
-      <header class="top-bar ui-chrome">
-        <div class="pill-group">
-          <button class="icon-btn" id="btn-undo" title="Undo (2-finger tap)">
-            <img class="ui-icon" src="./assets/icons/undo.svg" alt="Undo" />
+      <!-- ProCraft Pocket 2-Row Top-Left Tool Cluster -->
+      <div class="pc-cluster ui-chrome" id="pc-cluster">
+        <div class="pc-cluster-row">
+          <button class="pc-btn active" id="tool-brush" title="Brush">
+            <img class="pc-icon" src="./assets/icons/brush.svg" alt="Brush" />
           </button>
-          <button class="icon-btn" id="btn-redo" title="Redo (3-finger tap)">
-            <img class="ui-icon" src="./assets/icons/redo.svg" alt="Redo" />
+          <button class="pc-btn" id="tool-smudge" title="Smudge">
+            <img class="pc-icon" src="./assets/icons/smudge.svg" alt="Smudge" />
           </button>
-          <span class="save-badge" id="save-badge">Siap</span>
+          <button class="pc-btn" id="tool-eraser" title="Erase">
+            <img class="pc-icon" src="./assets/icons/erase.svg" alt="Erase" />
+          </button>
+          <button class="pc-btn" id="btn-layers" title="Layers">
+            <img class="pc-icon" src="./assets/icons/layers.svg" alt="Layers" />
+            <span class="pc-badge-count" id="layers-count">1</span>
+          </button>
+          <button class="pc-well-btn" id="nav-color" title="Colours (Drag for ColorDrop)">
+            <span class="pc-colour-well" id="color-dot" style="background:${this.activeColor}"></span>
+          </button>
+          <button class="pc-btn" id="btn-cluster-toggle" title="Collapse/Expand">⋯</button>
         </div>
-        <div class="pill-group">
-          <button class="icon-btn" id="btn-quick-menu" title="QuickMenu">⚡</button>
-          <button class="icon-btn" id="btn-zoom-reset">100%</button>
-          <button class="icon-btn" id="btn-layers">
-            <img class="ui-icon" src="./assets/icons/layers.svg" alt="Layers" />
-            <span id="layers-count">1</span>
+        <div class="pc-cluster-row pc-cluster-row-extra">
+          <button class="pc-well-btn" id="btn-gallery" title="Gallery">
+            <span class="pc-well-disc"><img class="pc-icon pc-icon-sm" src="./assets/icons/menuchevron.svg" alt="Gallery" /></span>
           </button>
-          <button class="icon-btn" id="btn-export">
-            <img class="ui-icon" src="./assets/icons/actions.svg" alt="Ekspor" />
+          <button class="pc-well-btn" id="btn-actions" title="Actions">
+            <span class="pc-well-disc"><img class="pc-icon pc-icon-sm" src="./assets/icons/actions.svg" alt="Actions" /></span>
+          </button>
+          <button class="pc-well-btn" id="btn-adjust" title="Adjustments">
+            <span class="pc-well-disc"><img class="pc-icon pc-icon-sm" src="./assets/icons/adjustments.svg" alt="Adjustments" /></span>
+          </button>
+          <button class="pc-well-btn" id="btn-selection" title="Selection">
+            <span class="pc-well-disc"><img class="pc-icon pc-icon-sm" src="./assets/icons/selection.svg" alt="Selection" /></span>
+          </button>
+          <button class="pc-well-btn" id="btn-transform" title="Transform">
+            <span class="pc-well-disc"><img class="pc-icon pc-icon-sm" src="./assets/icons/transform.svg" alt="Transform" /></span>
           </button>
         </div>
-      </header>
+      </div>
 
-      <footer class="bottom-dock ui-chrome">
-        <div class="quick-size-row">
-          <button class="size-chip" data-size="4">S</button>
-          <button class="size-chip active" data-size="10">M</button>
-          <button class="size-chip" data-size="22">L</button>
-          <input id="size-slider" type="range" min="2" max="48" value="${this.customSize}" />
-          <span id="size-label" style="font-size:12px;min-width:30px;text-align:right">${this.customSize}px</span>
+      <!-- Top-Right Undo / Redo / QuickMenu Capsule -->
+      <div class="pc-top-right ui-chrome">
+        <div class="pc-pill-capsule">
+          <button class="pc-btn" id="btn-undo" title="Undo (2-finger tap)">
+            <img class="pc-icon pc-icon-sm" src="./assets/icons/undo.svg" alt="Undo" />
+          </button>
+          <button class="pc-btn" id="btn-redo" title="Redo (3-finger tap)">
+            <img class="pc-icon pc-icon-sm" src="./assets/icons/redo.svg" alt="Redo" />
+          </button>
+          <button class="pc-btn" id="btn-quick-menu" title="QuickMenu">
+            <img class="pc-icon pc-icon-sm" src="./assets/icons/gesturequickmenu.svg" alt="QuickMenu" />
+          </button>
+          <button class="pc-zoom-pill" id="btn-zoom-reset">100%</button>
         </div>
-        <nav class="thumb-bar">
-          <button class="thumb-btn active" id="nav-brush">
-            <img class="ui-icon" src="./assets/icons/brush.svg" alt="Kuas" />
-            <span id="nav-brush-label">Inking</span>
-          </button>
-          <button class="thumb-btn" id="nav-eraser">
-            <img class="ui-icon" src="./assets/icons/erase.svg" alt="Hapus" />
-            <span>Hapus</span>
-          </button>
-          <button class="thumb-btn" id="nav-fill">
-            <span>🪣</span><span>Ember</span>
-          </button>
-          <button class="thumb-btn" id="nav-color">
-            <span class="color-dot" id="color-dot" style="background:${this.activeColor}"></span>
-            <span>Warna</span>
-          </button>
-          <button class="thumb-btn" id="nav-settings">
-            <span>👍</span><span>Ibu Jari</span>
-          </button>
-        </nav>
-      </footer>
+      </div>
 
+      <!-- ProCraft Left Vertical Glass Side Bar (Size + Opacity) -->
+      <div class="pc-sidebar ui-chrome">
+        <div class="pc-vslider" id="slider-size">
+          <div class="pc-vslider-thumb" id="thumb-size"></div>
+          <span class="pc-vslider-label">Size</span>
+        </div>
+        <div class="pc-vslider" id="slider-opacity">
+          <div class="pc-vslider-thumb" id="thumb-opacity"></div>
+          <span class="pc-vslider-label">Opacity</span>
+        </div>
+      </div>
+
+      <!-- ProCraft 190x190 Dark Glass Drag Card -->
+      <div class="pc-drag-card" id="pc-drag-card">
+        <div class="pc-drag-card-title">
+          <span id="drag-card-title">Size</span>
+          <span id="drag-card-val">11px</span>
+        </div>
+        <div class="pc-drag-card-preview" id="drag-card-preview"></div>
+      </div>
+
+      <!-- Bottom Sheet Container -->
       <div class="sheet-backdrop" id="sheet-backdrop">
         <div class="sheet-panel" id="sheet-panel"></div>
       </div>
+
+      <!-- ProCraft Gallery Screen -->
+      <div class="gallery-screen" id="gallery-screen"></div>
     `;
 
     this.viewportEl = this.getEl('viewport');
-    this.stageEl = this.getEl('canvas-stage');
     this.displayCanvas = this.getEl('display-canvas') as HTMLCanvasElement;
     this.previewCanvas = this.getEl('preview-canvas') as HTMLCanvasElement;
     this.guidesCanvas = this.getEl('guides-canvas') as HTMLCanvasElement;
+    this.clusterEl = this.getEl('pc-cluster');
+    this.dragCardEl = this.getEl('pc-drag-card');
+    this.dragCardTitleEl = this.getEl('drag-card-title');
+    this.dragCardValEl = this.getEl('drag-card-val');
+    this.dragCardPreviewEl = this.getEl('drag-card-preview');
+    this.galleryScreenEl = this.getEl('gallery-screen');
     this.crosshairEl = this.getEl('thumb-crosshair');
     this.dropletEl = this.getEl('color-droplet');
     this.clearWashEl = this.getEl('clear-wash');
     this.quickMenuBackdropEl = this.getEl('quick-menu-backdrop');
     this.toastEl = this.getEl('toast');
-    this.saveBadgeEl = this.getEl('save-badge');
     this.sheetBackdropEl = this.getEl('sheet-backdrop');
     this.sheetPanelEl = this.getEl('sheet-panel');
 
     document.body.classList.toggle('auto-hide-ui', this.thumbSettings.autoHideUi);
     this.bindToolbarEvents();
+    this.bindSideSliders();
   }
 
   private getEl(id: string): HTMLElement {
@@ -232,9 +287,6 @@ export class SketchApp {
   }
 
   private setupCanvases(): void {
-    this.stageEl.style.width = `${this.logicalW}px`;
-    this.stageEl.style.height = `${this.logicalH}px`;
-
     for (const canvas of [this.displayCanvas, this.previewCanvas, this.guidesCanvas]) {
       canvas.width = Math.round(this.logicalW * this.layers.dpr);
       canvas.height = Math.round(this.logicalH * this.layers.dpr);
@@ -264,37 +316,52 @@ export class SketchApp {
     this.getEl('btn-zoom-reset').addEventListener('click', () => {
       this.transform = { scale: 1, tx: 0, ty: 0 };
       this.applyStageTransform();
-      this.showToast('Zoom direset ke 100%');
+      this.showToast('Quick Fit: 100%');
     });
 
-    this.getEl('btn-layers').addEventListener('click', () => this.openSheet('layers'));
-    this.getEl('btn-export').addEventListener('click', () => this.openSheet('export'));
+    this.getEl('btn-cluster-toggle').addEventListener('click', () => {
+      this.clusterExpanded = !this.clusterExpanded;
+      this.clusterEl.classList.toggle('collapsed', !this.clusterExpanded);
+    });
 
-    this.getEl('nav-brush').addEventListener('click', () => {
-      this.isFillTool = false;
-      this.isSelectTool = false;
-      this.getEl('nav-fill').classList.remove('active');
-      if (this.activeBrushId === 'eraser') {
-        this.selectBrush('inking');
-      } else {
+    this.getEl('tool-brush').addEventListener('click', () => {
+      if (this.toolMode === 'brush') {
         this.openSheet('brushes');
+      } else {
+        this.setToolMode('brush');
       }
     });
-    this.getEl('nav-eraser').addEventListener('click', () => {
-      this.isFillTool = false;
-      this.isSelectTool = false;
-      this.getEl('nav-fill').classList.remove('active');
-      this.selectBrush('eraser');
+    this.getEl('tool-smudge').addEventListener('click', () => {
+      this.setToolMode('smudge');
+      this.showToast('Smudge mode aktif');
     });
-    this.getEl('nav-fill').addEventListener('click', () => {
-      this.isSelectTool = false;
-      this.isFillTool = !this.isFillTool;
-      this.getEl('nav-fill').classList.toggle('active', this.isFillTool);
-      this.getEl('nav-brush').classList.toggle('active', !this.isFillTool && this.activeBrushId !== 'eraser');
-      this.getEl('nav-eraser').classList.toggle('active', !this.isFillTool && this.activeBrushId === 'eraser');
-      if (this.isFillTool) this.showToast('Mode Ember Cat (Ketuk area untuk mengisi)');
+    this.getEl('tool-eraser').addEventListener('click', () => {
+      this.setToolMode('eraser');
+    });
+    this.getEl('btn-layers').addEventListener('click', () => this.openSheet('layers'));
+    this.getEl('btn-gallery').addEventListener('click', () => void this.openGalleryScreen());
+    this.getEl('btn-actions').addEventListener('click', () => this.openSheet('actions'));
+    this.getEl('btn-adjust').addEventListener('click', () => this.openSheet('adjust'));
+    this.getEl('btn-selection').addEventListener('click', () => {
+      this.setToolMode('select');
+      this.showToast('Tarik kotak di kanvas untuk Selection');
+    });
+    this.getEl('btn-transform').addEventListener('click', () => {
+      if (this.selectionRect) {
+        this.openSheet('transform');
+      } else {
+        this.selectionRect = {
+          x: -this.transform.tx / this.transform.scale + 40,
+          y: -this.transform.ty / this.transform.scale + 120,
+          w: Math.max(120, this.logicalW / this.transform.scale - 80),
+          h: Math.max(120, this.logicalH / this.transform.scale - 240)
+        };
+        this.drawGuidesOverlay();
+        this.openSheet('transform');
+      }
     });
 
+    // ColorDrop: drag tombol Warna langsung ke kanvas
     const navColor = this.getEl('nav-color');
     let colorDragStart = { x: 0, y: 0 };
     navColor.addEventListener('pointerdown', (e) => {
@@ -321,35 +388,18 @@ export class SketchApp {
           this.compositeAll();
           this.updateTopBarState();
           this.scheduleAutoSave();
-          this.showToast('ColorDrop berhasil!');
+          this.showToast('ColorDrop!');
         }
       }
     });
     navColor.addEventListener('click', () => {
       if (!this.isColorDropping) this.openSheet('colors');
     });
-    this.getEl('nav-settings').addEventListener('click', () => this.openSheet('settings'));
-
-    this.quickMenuBackdropEl.addEventListener('click', (e) => {
-      if (e.target === this.quickMenuBackdropEl) this.closeQuickMenu();
-    });
-
-    const slider = this.getEl('size-slider') as HTMLInputElement;
-    slider.addEventListener('input', () => {
-      this.setBrushSize(Number(slider.value));
-    });
-
-    document.querySelectorAll<HTMLButtonElement>('.size-chip').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.setBrushSize(Number(btn.dataset.size || 10));
-      });
-    });
 
     this.sheetBackdropEl.addEventListener('click', (e) => {
       if (e.target === this.sheetBackdropEl) this.closeSheet();
     });
 
-    // Swipe down pada sheet panel untuk menutup cepat (ala Cupertino Pane)
     let sheetTouchStartY = 0;
     this.sheetPanelEl.addEventListener('pointerdown', (e) => {
       sheetTouchStartY = e.clientY;
@@ -359,27 +409,115 @@ export class SketchApp {
         this.closeSheet();
       }
     });
+
+    this.quickMenuBackdropEl.addEventListener('click', (e) => {
+      if (e.target === this.quickMenuBackdropEl) this.closeQuickMenu();
+    });
   }
 
-  private setBrushSize(size: number): void {
-    this.customSize = size;
-    const slider = this.getEl('size-slider') as HTMLInputElement;
-    slider.value = String(size);
-    this.getEl('size-label').textContent = `${size}px`;
-    document.querySelectorAll<HTMLButtonElement>('.size-chip').forEach((btn) => {
-      btn.classList.toggle('active', Number(btn.dataset.size) === size);
-    });
+  private bindSideSliders(): void {
+    const setupVSlider = (
+      sliderId: string,
+      title: string,
+      getNorm: () => number,
+      onNormChange: (n: number) => string
+    ) => {
+      const el = this.getEl(sliderId);
+      const handleMove = (clientY: number) => {
+        const rect = el.getBoundingClientRect();
+        const norm = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
+        const label = onNormChange(norm);
+        this.updateSideSlidersUI();
+        this.dragCardTitleEl.textContent = title;
+        this.dragCardValEl.textContent = label;
+        this.dragCardPreviewEl.innerHTML =
+          title === 'Size'
+            ? `<div style="width:${Math.max(4, this.customSize)}px;height:${Math.max(4, this.customSize)}px;border-radius:50%;background:#ffffff"></div>`
+            : `<div style="width:110px;height:14px;border-radius:7px;background:rgba(255,255,255,${this.brushOpacity})"></div>`;
+        this.dragCardEl.classList.add('show');
+      };
+
+      el.addEventListener('pointerdown', (e) => {
+        el.setPointerCapture(e.pointerId);
+        handleMove(e.clientY);
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (!el.hasPointerCapture(e.pointerId)) return;
+        handleMove(e.clientY);
+      });
+      const end = (e: PointerEvent) => {
+        if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+        this.dragCardEl.classList.remove('show');
+      };
+      el.addEventListener('pointerup', end);
+      el.addEventListener('pointercancel', end);
+      void getNorm;
+    };
+
+    setupVSlider(
+      'slider-size',
+      'Size',
+      () => (this.customSize - 2) / 58,
+      (n) => {
+        this.customSize = Math.round(2 + n * 58);
+        return `${this.customSize}px`;
+      }
+    );
+
+    setupVSlider(
+      'slider-opacity',
+      'Opacity',
+      () => this.brushOpacity,
+      (n) => {
+        this.brushOpacity = Math.max(0.05, Math.round(n * 100) / 100);
+        return `${Math.round(this.brushOpacity * 100)}%`;
+      }
+    );
+  }
+
+  private updateSideSlidersUI(): void {
+    const sizeThumb = this.getEl('thumb-size');
+    const opThumb = this.getEl('thumb-opacity');
+    const sizeNorm = Math.max(0, Math.min(1, (this.customSize - 2) / 58));
+    const opNorm = Math.max(0, Math.min(1, this.brushOpacity));
+    sizeThumb.style.top = `${Math.round((1 - sizeNorm) * (118 - 26 - 4) + 2)}px`;
+    opThumb.style.top = `${Math.round((1 - opNorm) * (118 - 26 - 4) + 2)}px`;
+  }
+
+  private setToolMode(mode: ToolMode): void {
+    this.toolMode = mode;
+    this.getEl('tool-brush').classList.toggle('active', mode === 'brush');
+    this.getEl('tool-smudge').classList.toggle('active', mode === 'smudge');
+    this.getEl('tool-eraser').classList.toggle('active', mode === 'eraser');
+    this.getEl('btn-selection').classList.toggle('active', mode === 'select');
+    if (mode === 'eraser') {
+      this.activeBrushId = 'eraser';
+    } else if (mode === 'brush' && this.activeBrushId === 'eraser') {
+      this.activeBrushId = 'inking';
+    }
   }
 
   private selectBrush(id: BrushId): void {
     this.activeBrushId = id;
-    this.customSize = BRUSH_PRESETS[id].size;
-    this.setBrushSize(this.customSize);
-    this.getEl('nav-brush').classList.toggle('active', id !== 'eraser');
-    this.getEl('nav-eraser').classList.toggle('active', id === 'eraser');
-    if (id !== 'eraser') {
-      this.getEl('nav-brush-label').textContent = BRUSH_PRESETS[id].name.split(' ')[0];
-    }
+    const p = BRUSH_PRESETS[id];
+    this.customSize = p.size;
+    this.customThinning = p.thinning;
+    this.customStreamline = p.streamline;
+    this.setToolMode(id === 'eraser' ? 'eraser' : 'brush');
+    this.updateSideSlidersUI();
+  }
+
+  private getActivePreset() {
+    const base = BRUSH_PRESETS[this.activeBrushId];
+    const isSmudge = this.toolMode === 'smudge';
+    return {
+      ...base,
+      size: this.customSize,
+      thinning: this.customThinning,
+      streamline: this.customStreamline,
+      maxOpacity: isSmudge ? Math.min(0.28, this.brushOpacity * 0.35) : this.brushOpacity * base.maxOpacity,
+      isEraser: this.toolMode === 'eraser'
+    };
   }
 
   private getEffectiveOffset(): { dx: number; dy: number } {
@@ -408,7 +546,7 @@ export class SketchApp {
         this.closeSheet();
         return;
       }
-      if (this.isFillTool && e.isPrimary) {
+      if (this.toolMode === 'fill' && e.isPrimary) {
         const pos = this.clientToCanvas(e.clientX, e.clientY);
         if (this.layers.floodFillAt(pos.x, pos.y, this.activeColor)) {
           this.compositeAll();
@@ -417,7 +555,7 @@ export class SketchApp {
         }
         return;
       }
-      if (this.isSelectTool && e.isPrimary) {
+      if (this.toolMode === 'select' && e.isPrimary) {
         this.viewportEl.setPointerCapture(e.pointerId);
         this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         const pos = this.clientToCanvas(e.clientX, e.clientY);
@@ -425,6 +563,7 @@ export class SketchApp {
         this.isDrawing = true;
         return;
       }
+
       this.viewportEl.setPointerCapture(e.pointerId);
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -434,7 +573,6 @@ export class SketchApp {
         this.multiTouchMoved = false;
         this.strokeStartPos = { x: e.clientX, y: e.clientY };
 
-        // Long-press 500ms -> Eyedropper
         this.clearTimers();
         this.longPressTimer = window.setTimeout(() => {
           if (this.activePointers.size === 1 && !this.multiTouchMoved) {
@@ -443,10 +581,8 @@ export class SketchApp {
           }
         }, 500);
 
-        // Tunda commit visual 24ms agar jika jari ke-2 mendarat untuk pinch, tidak ada titik nyasar
         this.beginStroke(e);
       } else {
-        // Multi-touch terdeteksi -> batalkan stroke 1 jari & masuk mode Pinch/Pan
         this.maxFingersInGesture = Math.max(this.maxFingersInGesture, this.activePointers.size);
         this.clearTimers();
         this.cancelActiveStroke();
@@ -463,7 +599,7 @@ export class SketchApp {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if (this.activePointers.size === 1 && this.isDrawing) {
-        if (this.isSelectTool && this.selectionRect) {
+        if (this.toolMode === 'select' && this.selectionRect) {
           const pos = this.clientToCanvas(e.clientX, e.clientY);
           this.selectionRect.w = pos.x - this.selectionRect.x;
           this.selectionRect.h = pos.y - this.selectionRect.y;
@@ -484,7 +620,10 @@ export class SketchApp {
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
 
-        if (Math.abs(dist - this.lastPinchDist) > 4 || Math.hypot(mid.x - this.lastPinchMid.x, mid.y - this.lastPinchMid.y) > 4) {
+        if (
+          Math.abs(dist - this.lastPinchDist) > 4 ||
+          Math.hypot(mid.x - this.lastPinchMid.x, mid.y - this.lastPinchMid.y) > 4
+        ) {
           this.multiTouchMoved = true;
         }
 
@@ -509,7 +648,7 @@ export class SketchApp {
       this.clearTimers();
 
       if (this.isDrawing && this.activePointers.size === 0) {
-        if (this.isSelectTool && this.selectionRect) {
+        if (this.toolMode === 'select' && this.selectionRect) {
           this.isDrawing = false;
           const r = this.selectionRect;
           this.selectionRect = {
@@ -532,11 +671,8 @@ export class SketchApp {
       if (this.activePointers.size === 0) {
         const elapsed = performance.now() - this.gestureStartTime;
         if (elapsed < 260 && !this.multiTouchMoved) {
-          if (this.maxFingersInGesture === 2) {
-            this.performUndo();
-          } else if (this.maxFingersInGesture === 3) {
-            this.performRedo();
-          }
+          if (this.maxFingersInGesture === 2) this.performUndo();
+          else if (this.maxFingersInGesture === 3) this.performRedo();
         }
         this.lastPinchDist = 0;
         this.maxFingersInGesture = 0;
@@ -551,10 +687,6 @@ export class SketchApp {
     if (this.longPressTimer) {
       clearTimeout(this.longPressTimer);
       this.longPressTimer = null;
-    }
-    if (this.commitDelayTimer) {
-      clearTimeout(this.commitDelayTimer);
-      this.commitDelayTimer = null;
     }
     if (this.quickShapeTimer) {
       clearTimeout(this.quickShapeTimer);
@@ -602,7 +734,6 @@ export class SketchApp {
       });
     }
 
-    // Ambil getPredictedEvents() untuk lookahead preview sementara (tidak di-commit)
     const predictedRaw: RawInputPoint[] = [];
     if (typeof e.getPredictedEvents === 'function') {
       for (const pred of e.getPredictedEvents()) {
@@ -630,7 +761,7 @@ export class SketchApp {
           this.rawStroke = snapped.points;
           this.quickShapeSnapped = true;
           this.renderLivePreview([]);
-          this.showToast(`QuickShape: ${snapped.kind === 'line' ? 'Garis Lurus' : 'Lingkaran/Elips'}`);
+          this.showToast(`QuickShape: ${snapped.kind === 'line' ? 'Line' : 'Circle'}`);
         }
       }, 420);
     }
@@ -657,13 +788,11 @@ export class SketchApp {
     document.body.classList.remove('is-drawing');
     this.setZenMusicVolume(0.12);
     this.updateCrosshair(0, 0, false);
-
-    // Bersihkan preview canvas
     this.clearPreviewCanvas();
 
     if (this.rawStroke.length === 0) return;
 
-    const preset = { ...BRUSH_PRESETS[this.activeBrushId], size: this.customSize };
+    const preset = this.getActivePreset();
     const symStrokes = this.expandSymmetryPoints(this.rawStroke, this.symmetryMode);
 
     let minX = Infinity;
@@ -679,6 +808,8 @@ export class SketchApp {
       }
     }
     const pad = Math.max(32, preset.size * 2);
+    const drawColor = this.toolMode === 'smudge' ? this.sampleCanvasColorAt(this.rawStroke[0]) : this.activeColor;
+
     this.layers.drawToActiveLayer(
       { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad },
       (ctx) => {
@@ -691,7 +822,7 @@ export class SketchApp {
               ctx,
               pts,
               preset,
-              this.activeColor,
+              drawColor,
               this.thumbSettings.pressureMode,
               true
             );
@@ -703,7 +834,7 @@ export class SketchApp {
     this.recordedStrokes.push({
       brushId: this.activeBrushId,
       size: this.customSize,
-      color: this.activeColor,
+      color: drawColor,
       flowerUrl: preset.isFlower ? this.activeFlowerUrl : undefined,
       points: [...this.rawStroke],
       symmetry: this.symmetryMode
@@ -713,6 +844,16 @@ export class SketchApp {
     this.compositeAll();
     this.updateTopBarState();
     this.scheduleAutoSave();
+  }
+
+  private sampleCanvasColorAt(p: RawInputPoint): string {
+    const sx = Math.round((p.x * this.transform.scale + this.transform.tx) * this.layers.dpr);
+    const sy = Math.round((p.y * this.transform.scale + this.transform.ty) * this.layers.dpr);
+    if (sx < 0 || sy < 0 || sx >= this.displayCanvas.width || sy >= this.displayCanvas.height) {
+      return this.activeColor;
+    }
+    const d = this.displayCtx.getImageData(sx, sy, 1, 1).data;
+    return `#${[d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
   }
 
   private cancelActiveStroke(): void {
@@ -737,7 +878,7 @@ export class SketchApp {
 
   private renderLivePreview(predictedTail: RawInputPoint[]): void {
     this.clearPreviewCanvas();
-    const preset = { ...BRUSH_PRESETS[this.activeBrushId], size: this.customSize };
+    const preset = this.getActivePreset();
     const combined = predictedTail.length > 0 ? [...this.rawStroke, ...predictedTail] : this.rawStroke;
 
     this.previewCtx.save();
@@ -786,9 +927,7 @@ export class SketchApp {
     if (px < 0 || py < 0 || px >= this.displayCanvas.width || py >= this.displayCanvas.height) return;
     const data = this.displayCtx.getImageData(px, py, 1, 1).data;
     const hex = `#${[data[0], data[1], data[2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
-    this.activeColor = hex;
-    this.getEl('color-dot').style.background = hex;
-    if (this.activeBrushId === 'eraser') this.selectBrush('inking');
+    this.applyColor(hex);
     this.showToast(`Eyedropper: ${hex.toUpperCase()}`);
   }
 
@@ -823,14 +962,14 @@ export class SketchApp {
 
   private openSheet(name: SheetName): void {
     this.activeSheet = name;
+    this.sheetPanelEl.classList.toggle('colours-sheet', name === 'colors');
     this.sheetBackdropEl.classList.add('open');
     window.history.pushState({ sheet: name }, '');
 
     if (name === 'brushes') this.renderBrushesSheet();
     else if (name === 'colors') this.renderColorsSheet();
     else if (name === 'layers') this.renderLayersSheet();
-    else if (name === 'settings') this.renderSettingsSheet();
-    else if (name === 'export') this.renderExportSheet();
+    else if (name === 'actions') this.renderActionsSheet();
     else if (name === 'adjust') this.renderAdjustmentsSheet();
     else if (name === 'transform') this.renderTransformSheet();
   }
@@ -847,30 +986,42 @@ export class SketchApp {
         (b) => `
       <button class="brush-card ${b.id === this.activeBrushId ? 'active' : ''}" data-brush="${b.id}">
         <div>${b.name}</div>
-        <div style="font-size:10px;opacity:0.75;margin-top:4px">${b.isFlower ? 'Sprite Zen!' : b.textureUrl ? 'Tekstur ProCraft' : `Thinning ${Math.round(b.thinning * 100)}%`}</div>
+        <div style="font-size:11px;opacity:0.75;margin-top:3px">${b.isFlower ? 'Procedural Zen' : b.textureUrl ? 'Procedural Grain' : `Thinning ${Math.round(b.thinning * 100)}%`}</div>
       </button>`
       )
       .join('');
     const flowerRow =
       this.activeBrushId === 'flower'
-        ? `<div style="margin-top:12px">
-            <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px">Pilih Bunga Zen:</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ? `<div style="margin:10px 0">
+            <div style="font-size:12px;color:var(--pc-row-text);margin-bottom:6px">Flower Set:</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
               ${ZEN_FLOWERS.map(
-                (f) => `<button class="size-chip ${f.url === this.activeFlowerUrl ? 'active' : ''}" data-flower="${f.url}" style="padding:4px 8px;display:flex;align-items:center;gap:4px">🌸 ${f.name}</button>`
+                (f) =>
+                  `<button class="pc-pill-btn ${f.url === this.activeFlowerUrl ? 'pc-action-btn' : ''}" data-flower="${f.url}">🌸 ${f.name}</button>`
               ).join('')}
             </div>
           </div>`
         : '';
     this.sheetPanelEl.innerHTML = `
+      <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Pilih Kuas (ProCraft & Zen!)</h3>
-        <button class="icon-btn" id="close-sheet">✕</button>
+        <h3 class="sheet-title">Brush Library & Studio</h3>
+        <button class="pc-round-btn" id="close-sheet">✓</button>
       </div>
       <div class="grid-brushes">${cards}</div>
       ${flowerRow}
+      <div class="pc-card-group" style="margin-top:12px">
+        <div class="setting-row"><span>Thinning (Tebal-Tipis)</span><input type="range" id="st-thin" min="0" max="1" step="0.05" value="${this.customThinning}" /></div>
+        <div class="setting-row"><span>Streamline (Kehalusan)</span><input type="range" id="st-stream" min="0" max="0.9" step="0.05" value="${this.customStreamline}" /></div>
+      </div>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    (this.getEl('st-thin') as HTMLInputElement).addEventListener('input', (e) => {
+      this.customThinning = Number((e.target as HTMLInputElement).value);
+    });
+    (this.getEl('st-stream') as HTMLInputElement).addEventListener('input', (e) => {
+      this.customStreamline = Number((e.target as HTMLInputElement).value);
+    });
     this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-brush]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.brush as BrushId;
@@ -895,33 +1046,36 @@ export class SketchApp {
       )
       .join('');
     this.sheetPanelEl.innerHTML = `
+      <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Warna & Palet (.swatches)</h3>
-        <button class="icon-btn" id="close-sheet">✕</button>
+        <h3 class="sheet-title">Colours</h3>
+        <button class="pc-round-btn" id="close-sheet">✓</button>
       </div>
-      <div style="display:flex;justify-content:center;margin-bottom:12px">
+      <div style="display:flex;justify-content:center;margin-bottom:14px">
         <div id="iro-wheel"></div>
       </div>
       <div class="swatch-grid">${swatches}</div>
-      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
-        <span>Impor dari Coolors URL / HEX (procreate-swatches-js):</span>
-        <div style="display:flex;gap:6px">
-          <input type="text" id="coolors-input" placeholder="Paste URL Coolors atau #ff0000 #00ff00..." style="flex:1;padding:8px;border-radius:10px;border:1px solid var(--border-subtle);background:var(--bg-app);color:var(--text-primary);font-size:12px" />
-          <button class="icon-btn active" id="btn-parse-colors">Muat</button>
+      <div class="pc-card-group">
+        <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
+          <span>Paste Coolors URL / HEX:</span>
+          <div style="display:flex;gap:6px">
+            <input type="text" id="coolors-input" placeholder="https://coolors.co/... atau #0076fd" style="flex:1;padding:8px;border-radius:10px;border:none;background:var(--pc-field);color:var(--pc-title);font-size:12px" />
+            <button class="pc-action-btn" id="btn-parse-colors">Muat</button>
+          </div>
         </div>
-      </div>
-      <div class="setting-row">
-        <span>Ekspor Palet ke Procreate (.swatches)</span>
-        <button class="icon-btn active" id="btn-export-swatches">Ekspor .swatches</button>
-      </div>
-      <div class="setting-row">
-        <span>Ambil Palet dari Foto Galeri</span>
-        <input type="file" id="photo-palette-input" accept="image/*" style="max-width:170px;font-size:11px" />
+        <div class="setting-row">
+          <span>Ambil Palet dari Foto</span>
+          <input type="file" id="photo-palette-input" accept="image/*" style="max-width:170px;font-size:11px" />
+        </div>
+        <div class="setting-row">
+          <span>Ekspor Palet (.swatches)</span>
+          <button class="pc-pill-btn" id="btn-export-swatches">Ekspor</button>
+        </div>
       </div>
     `;
     const wheel = new (iro.ColorPicker as unknown as new (el: string, opts: object) => { on: (ev: string, cb: (c: { hexString: string }) => void) => void })(
       '#iro-wheel',
-      { width: 170, color: this.activeColor }
+      { width: 175, color: this.activeColor }
     );
     wheel.on('color:change', (c) => this.applyColor(c.hexString));
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
@@ -940,14 +1094,14 @@ export class SketchApp {
         this.renderColorsSheet();
         this.showToast(`${this.paletteColors.length} warna dimuat`);
       } else {
-        this.showToast('Format warna/Coolors tidak dikenali');
+        this.showToast('Format warna tidak dikenali');
       }
     });
     this.getEl('btn-export-swatches').addEventListener('click', () => {
-      const zipBytes = buildSwatchesZip('NoteSketch Palette', this.paletteColors);
+      const zipBytes = buildSwatchesZip('ProCraft Web Palette', this.paletteColors);
       const blob = new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' });
-      this.downloadBlob(blob, `${slugifyFilename('NoteSketch Palette')}.swatches`);
-      this.showToast('File .swatches diekspor');
+      this.downloadBlob(blob, `${slugifyFilename('ProCraft Web Palette')}.swatches`);
+      this.showToast('.swatches diekspor');
     });
     (this.getEl('photo-palette-input') as HTMLInputElement).addEventListener('change', async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
@@ -957,7 +1111,7 @@ export class SketchApp {
         this.paletteColors = colors;
         this.applyColor(colors[0]);
         this.renderColorsSheet();
-        this.showToast(`${colors.length} warna diekstrak dari foto!`);
+        this.showToast(`${colors.length} warna diekstrak`);
       }
     });
   }
@@ -965,7 +1119,7 @@ export class SketchApp {
   private applyColor(hex: string): void {
     this.activeColor = hex;
     this.getEl('color-dot').style.background = hex;
-    if (this.activeBrushId === 'eraser') this.selectBrush('inking');
+    if (this.toolMode === 'eraser') this.setToolMode('brush');
   }
 
   private renderLayersSheet(): void {
@@ -973,11 +1127,11 @@ export class SketchApp {
       .map(
         (l, idx) => `
       <div class="layer-row ${idx === this.layers.activeIndex ? 'active' : ''}" data-layer-idx="${idx}">
-        <button class="icon-btn" data-vis="${idx}" style="min-width:36px;min-height:36px">${l.visible ? '👁️' : '🙈'}</button>
+        <button class="pc-pill-btn" data-vis="${idx}">${l.visible ? '👁' : '✕'}</button>
         <span class="layer-name">${l.name}</span>
-        <select data-blend="${idx}" style="background:var(--bg-app);color:var(--text-primary);border:1px solid var(--border-subtle);border-radius:8px;padding:4px;font-size:12px">
+        <select data-blend="${idx}" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:5px;font-size:12px">
           ${(['source-over', 'multiply', 'screen', 'overlay'] as BlendMode[])
-            .map((m) => `<option value="${m}" ${l.blendMode === m ? 'selected' : ''}>${m}</option>`)
+            .map((m) => `<option value="${m}" ${l.blendMode === m ? 'selected' : ''}>${m === 'source-over' ? 'Normal' : m}</option>`)
             .join('')}
         </select>
       </div>`
@@ -985,12 +1139,13 @@ export class SketchApp {
       .join('');
 
     this.sheetPanelEl.innerHTML = `
+      <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Layer (${this.layers.layers.length} / ∞ Unlimited)</h3>
+        <h3 class="sheet-title">Layers (${this.layers.layers.length} / ∞)</h3>
         <div style="display:flex;gap:6px">
-          <button class="icon-btn" id="btn-add-layer">+ Tambah</button>
-          <button class="icon-btn" id="btn-del-layer">🗑️</button>
-          <button class="icon-btn" id="close-sheet">✕</button>
+          <button class="pc-round-btn" id="btn-add-layer">+</button>
+          <button class="pc-round-btn" id="btn-del-layer" style="color:var(--pc-danger)">🗑</button>
+          <button class="pc-round-btn" id="close-sheet">✓</button>
         </div>
       </div>
       <div class="layer-list">${rows}</div>
@@ -1002,7 +1157,7 @@ export class SketchApp {
       this.renderLayersSheet();
     });
     this.getEl('btn-del-layer').addEventListener('click', () => {
-      if (!this.layers.deleteActiveLayer()) this.showToast('Minimal 1 layer harus ada');
+      if (!this.layers.deleteActiveLayer()) this.showToast('Minimal 1 layer');
       this.compositeAll();
       this.updateTopBarState();
       this.renderLayersSheet();
@@ -1029,204 +1184,227 @@ export class SketchApp {
     });
   }
 
-  private renderSettingsSheet(): void {
-    this.sheetPanelEl.innerHTML = `
-      <div class="sheet-header">
-        <h3 class="sheet-title">Optimasi Ibu Jari & Layar 120Hz</h3>
-        <button class="icon-btn" id="close-sheet">✕</button>
-      </div>
-      <div class="setting-row">
-        <span>Offset Kursor Ibu Jari</span>
-        <select id="sel-offset" style="background:var(--bg-app);color:var(--text-primary);border:1px solid var(--border-subtle);border-radius:8px;padding:6px">
-          <option value="off" ${this.thumbSettings.offsetMode === 'off' ? 'selected' : ''}>Mati (Langsung)</option>
-          <option value="right" ${this.thumbSettings.offsetMode === 'right' ? 'selected' : ''}>Tangan Kanan (-18, -22px)</option>
-          <option value="left" ${this.thumbSettings.offsetMode === 'left' ? 'selected' : ''}>Tangan Kiri (+18, -22px)</option>
-        </select>
-      </div>
-      <div class="setting-row">
-        <span>Mode Simulasi Pressure</span>
-        <select id="sel-pressure" style="background:var(--bg-app);color:var(--text-primary);border:1px solid var(--border-subtle);border-radius:8px;padding:6px">
-          <option value="auto" ${this.thumbSettings.pressureMode === 'auto' ? 'selected' : ''}>Auto (Area + Kecepatan)</option>
-          <option value="velocity" ${this.thumbSettings.pressureMode === 'velocity' ? 'selected' : ''}>Kecepatan Saja</option>
-          <option value="area" ${this.thumbSettings.pressureMode === 'area' ? 'selected' : ''}>Luas Sentuh Jari</option>
-        </select>
-      </div>
-      <div class="setting-row">
-        <span>Stabilizer One-Euro (Anti-Jitter)</span>
-        <input type="range" id="rng-stab" min="0" max="1" step="0.05" value="${this.thumbSettings.stabilization}" />
-      </div>
-      <div class="setting-row">
-        <span>Drawing Guide (Grid Bantu)</span>
-        <select id="sel-guide" style="background:var(--bg-app);color:var(--text-primary);border:1px solid var(--border-subtle);border-radius:8px;padding:6px">
-          <option value="none" ${this.guideMode === 'none' ? 'selected' : ''}>Mati</option>
-          <option value="grid2d" ${this.guideMode === 'grid2d' ? 'selected' : ''}>Grid 2D</option>
-          <option value="isometric" ${this.guideMode === 'isometric' ? 'selected' : ''}>Isometrik</option>
-        </select>
-      </div>
-      <div class="setting-row">
-        <span>Symmetry Assist (Cermin)</span>
-        <select id="sel-symmetry" style="background:var(--bg-app);color:var(--text-primary);border:1px solid var(--border-subtle);border-radius:8px;padding:6px">
-          <option value="none" ${this.symmetryMode === 'none' ? 'selected' : ''}>Mati</option>
-          <option value="vertical" ${this.symmetryMode === 'vertical' ? 'selected' : ''}>Simetri Vertikal</option>
-          <option value="horizontal" ${this.symmetryMode === 'horizontal' ? 'selected' : ''}>Simetri Horizontal</option>
-          <option value="quad" ${this.symmetryMode === 'quad' ? 'selected' : ''}>Simetri 4-Arah (Mandala)</option>
-        </select>
-      </div>
-      <div class="setting-row">
-        <span>Auto-Hide Toolbar Saat Menggambar</span>
-        <input type="checkbox" id="chk-autohide" ${this.thumbSettings.autoHideUi ? 'checked' : ''} />
-      </div>
-      <div class="setting-row">
-        <span>Musik Ambient Zen! (Adaptif saat gambar)</span>
-        <input type="checkbox" id="chk-zen-music" ${this.zenMusicEnabled ? 'checked' : ''} />
-      </div>
-      <div class="setting-row">
-        <span>Tema Terang (Non-AMOLED)</span>
-        <input type="checkbox" id="chk-light" ${document.body.classList.contains('theme-light') ? 'checked' : ''} />
-      </div>
-    `;
-    this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
-    (this.getEl('sel-offset') as HTMLSelectElement).addEventListener('change', (e) => {
-      this.thumbSettings.offsetMode = (e.target as HTMLSelectElement).value as ThumbOffsetMode;
-    });
-    (this.getEl('sel-pressure') as HTMLSelectElement).addEventListener('change', (e) => {
-      this.thumbSettings.pressureMode = (e.target as HTMLSelectElement).value as ThumbSettings['pressureMode'];
-    });
-    (this.getEl('sel-guide') as HTMLSelectElement).addEventListener('change', (e) => {
-      this.guideMode = (e.target as HTMLSelectElement).value as GuideMode;
-      this.drawGuidesOverlay();
-    });
-    (this.getEl('sel-symmetry') as HTMLSelectElement).addEventListener('change', (e) => {
-      this.symmetryMode = (e.target as HTMLSelectElement).value as SymmetryMode;
-      this.drawGuidesOverlay();
-    });
-    (this.getEl('rng-stab') as HTMLInputElement).addEventListener('input', (e) => {
-      this.thumbSettings.stabilization = Number((e.target as HTMLInputElement).value);
-      this.filter2D.setStabilization(this.thumbSettings.stabilization);
-    });
-    (this.getEl('chk-autohide') as HTMLInputElement).addEventListener('change', (e) => {
-      this.thumbSettings.autoHideUi = (e.target as HTMLInputElement).checked;
-      document.body.classList.toggle('auto-hide-ui', this.thumbSettings.autoHideUi);
-    });
-    (this.getEl('chk-zen-music') as HTMLInputElement).addEventListener('change', (e) => {
-      this.toggleZenMusic((e.target as HTMLInputElement).checked);
-    });
-    (this.getEl('chk-light') as HTMLInputElement).addEventListener('change', (e) => {
-      document.body.classList.toggle('theme-light', (e.target as HTMLInputElement).checked);
-    });
-  }
+  private renderActionsSheet(): void {
+    const tabs: { id: ActionsTab; label: string }[] = [
+      { id: 'add', label: 'Add' },
+      { id: 'canvas', label: 'Canvas' },
+      { id: 'share', label: 'Share' },
+      { id: 'prefs', label: 'Prefs' },
+      { id: 'help', label: 'Help' }
+    ];
 
-  private toggleZenMusic(enabled: boolean): void {
-    this.zenMusicEnabled = enabled;
-    this.zenSynth.toggle(enabled);
-  }
-
-  private setZenMusicVolume(vol: number): void {
-    if (this.zenMusicEnabled) {
-      this.zenSynth.setActivity(vol > 0.5);
+    let bodyHtml = '';
+    if (this.actionsTab === 'add') {
+      bodyHtml = `
+        <div class="pc-card-group">
+          <div class="setting-row"><span>Insert a Photo to Active Layer</span><input type="file" id="act-insert-photo" accept="image/*" style="max-width:170px;font-size:11px" /></div>
+          <div class="setting-row"><span>Bucket Fill Mode (Ember Cat)</span><button class="pc-action-btn" id="act-fill">Aktifkan</button></div>
+          <div class="setting-row"><span>Clear Active Layer</span><button class="pc-pill-btn" id="act-clear" style="color:var(--pc-danger)">Clear</button></div>
+        </div>
+      `;
+    } else if (this.actionsTab === 'canvas') {
+      bodyHtml = `
+        <div class="pc-card-group">
+          <div class="setting-row">
+            <span>Drawing Guide</span>
+            <select id="sel-guide" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:6px">
+              <option value="none" ${this.guideMode === 'none' ? 'selected' : ''}>Off</option>
+              <option value="grid2d" ${this.guideMode === 'grid2d' ? 'selected' : ''}>2D Grid</option>
+              <option value="isometric" ${this.guideMode === 'isometric' ? 'selected' : ''}>Isometric</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>Symmetry Assist</span>
+            <select id="sel-symmetry" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:6px">
+              <option value="none" ${this.symmetryMode === 'none' ? 'selected' : ''}>Off</option>
+              <option value="vertical" ${this.symmetryMode === 'vertical' ? 'selected' : ''}>Vertical</option>
+              <option value="horizontal" ${this.symmetryMode === 'horizontal' ? 'selected' : ''}>Horizontal</option>
+              <option value="quad" ${this.symmetryMode === 'quad' ? 'selected' : ''}>Quadrant</option>
+            </select>
+          </div>
+          <div class="setting-row"><span>Time-Lapse Replay (${this.recordedStrokes.length} strokes)</span><button class="pc-action-btn" id="btn-timelapse">▶ Play</button></div>
+          <div class="setting-row"><span>Canvas Type</span><span style="color:var(--pc-title)">Infinite Sparse-Tile (512px)</span></div>
+        </div>
+      `;
+    } else if (this.actionsTab === 'share') {
+      bodyHtml = `
+        <div class="pc-card-group">
+          <div class="setting-row"><span>PNG (High-Res ${this.layers.dpr}x)</span><button class="pc-action-btn" id="btn-dl-png">Export PNG</button></div>
+          <div class="setting-row"><span>PSD (Multi-Layer Photoshop)</span><button class="pc-action-btn" id="btn-dl-psd">Export PSD</button></div>
+          <div class="setting-row"><span>SVG</span><button class="pc-action-btn" id="btn-dl-svg">Export SVG</button></div>
+          <div class="setting-row"><span>Android Share Sheet</span><button class="pc-pill-btn" id="btn-share-png">Share</button></div>
+        </div>
+      `;
+    } else if (this.actionsTab === 'prefs') {
+      bodyHtml = `
+        <div class="pc-card-group">
+          <div class="setting-row"><span>Light interface</span><input type="checkbox" id="chk-light" ${document.body.classList.contains('theme-light') ? 'checked' : ''} /></div>
+          <div class="setting-row"><span>Right-handed interface</span><input type="checkbox" id="chk-right" ${document.body.classList.contains('right-handed') ? 'checked' : ''} /></div>
+          <div class="setting-row"><span>Auto-hide interface</span><input type="checkbox" id="chk-autohide" ${this.thumbSettings.autoHideUi ? 'checked' : ''} /></div>
+          <div class="setting-row">
+            <span>Thumb Offset</span>
+            <select id="sel-offset" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:6px">
+              <option value="off" ${this.thumbSettings.offsetMode === 'off' ? 'selected' : ''}>Off</option>
+              <option value="right" ${this.thumbSettings.offsetMode === 'right' ? 'selected' : ''}>Right Hand (-18,-22)</option>
+              <option value="left" ${this.thumbSettings.offsetMode === 'left' ? 'selected' : ''}>Left Hand (+18,-22)</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>Pressure Mode</span>
+            <select id="sel-pressure" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:6px">
+              <option value="auto" ${this.thumbSettings.pressureMode === 'auto' ? 'selected' : ''}>Auto (Area+Vel)</option>
+              <option value="velocity" ${this.thumbSettings.pressureMode === 'velocity' ? 'selected' : ''}>Velocity Only</option>
+              <option value="area" ${this.thumbSettings.pressureMode === 'area' ? 'selected' : ''}>Touch Area</option>
+            </select>
+          </div>
+          <div class="setting-row"><span>Stabilizer (One-Euro)</span><input type="range" id="rng-stab" min="0" max="1" step="0.05" value="${this.thumbSettings.stabilization}" /></div>
+          <div class="setting-row"><span>Zen Ambient Synth</span><input type="checkbox" id="chk-zen-music" ${this.zenMusicEnabled ? 'checked' : ''} /></div>
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <div class="pc-card-group">
+          <div class="setting-row"><span>2-Finger Tap</span><span>Undo</span></div>
+          <div class="setting-row"><span>3-Finger Tap</span><span>Redo</span></div>
+          <div class="setting-row"><span>2-Finger Pinch / Drag</span><span>Zoom (5%–1200%) & Infinite Pan</span></div>
+          <div class="setting-row"><span>Hold End of Stroke</span><span>QuickShape (Line / Circle)</span></div>
+          <div class="setting-row"><span>Drag Colour Well</span><span>ColorDrop Fill</span></div>
+          <div class="setting-row"><span>Long Press Canvas</span><span>Eyedropper</span></div>
+        </div>
+      `;
     }
-  }
 
-  private renderExportSheet(): void {
     this.sheetPanelEl.innerHTML = `
+      <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Ekspor, Bagikan & Kanvas</h3>
-        <button class="icon-btn" id="close-sheet">✕</button>
+        <h3 class="sheet-title">Actions</h3>
+        <button class="pc-round-btn" id="close-sheet">✓</button>
       </div>
-      <div class="setting-row">
-        <span>Unduh PNG Resolusi Tinggi (${this.layers.dpr}x DPR)</span>
-        <button class="icon-btn active" id="btn-dl-png">Unduh PNG</button>
+      <div class="pc-tabs">
+        ${tabs.map((t) => `<button class="pc-tab ${this.actionsTab === t.id ? 'active' : ''}" data-atab="${t.id}">${t.label}</button>`).join('')}
       </div>
-      <div class="setting-row">
-        <span>Unduh PSD Multi-Layer (Adobe Photoshop)</span>
-        <button class="icon-btn active" id="btn-dl-psd">Unduh PSD</button>
-      </div>
-      <div class="setting-row">
-        <span>Unduh SVG</span>
-        <button class="icon-btn active" id="btn-dl-svg">Unduh SVG</button>
-      </div>
-      <div class="setting-row">
-        <span>Bagikan ke Galeri / WhatsApp (Android)</span>
-        <button class="icon-btn active" id="btn-share-png">Share</button>
-      </div>
-      <div class="setting-row">
-        <span>Putar Time-Lapse Proses Sketsa (${this.recordedStrokes.length} goresan)</span>
-        <button class="icon-btn active" id="btn-timelapse">▶ Putar</button>
-      </div>
-      <div class="setting-row">
-        <span>Adjustments (Brightness, Contrast, Blur)</span>
-        <button class="icon-btn active" id="btn-open-adjust">Buka</button>
-      </div>
-      <div class="setting-row">
-        <span>Selection & Transform (Potong/Geser/Putar)</span>
-        <button class="icon-btn active" id="btn-start-select">Pilih Area</button>
-      </div>
-      <div class="setting-row">
-        <span>Bersihkan Layer Aktif</span>
-        <button class="icon-btn" id="btn-clear-layer" style="color:var(--danger)">Clear Layer</button>
-      </div>
+      ${bodyHtml}
     `;
+
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
-    this.getEl('btn-dl-png').addEventListener('click', async () => {
-      const blob = await this.layers.exportPngBlob(true);
-      this.downloadBlob(blob, `notesketch-${Date.now()}.png`);
-      this.showToast('PNG berhasil diunduh');
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-atab]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.actionsTab = b.dataset.atab as ActionsTab;
+        this.renderActionsSheet();
+      });
     });
-    this.getEl('btn-dl-psd').addEventListener('click', async () => {
-      this.showToast('Menyiapkan PSD multi-layer...');
-      const blob = await this.layers.exportPsdBlob();
-      this.downloadBlob(blob, `notesketch-${Date.now()}.psd`);
-      this.showToast('PSD multi-layer berhasil diunduh');
-    });
-    this.getEl('btn-dl-svg').addEventListener('click', async () => {
-      const blob = await this.layers.exportSvgBlob();
-      this.downloadBlob(blob, `notesketch-${Date.now()}.svg`);
-      this.showToast('SVG berhasil diunduh');
-    });
-    this.getEl('btn-share-png').addEventListener('click', async () => {
-      const blob = await this.layers.exportPngBlob(true);
-      const file = new File([blob], `notesketch-${Date.now()}.png`, { type: 'image/png' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'Sketsa NoteSketch 13' });
-      } else {
-        this.showToast('Web Share file tidak didukung di browser ini');
-      }
-    });
-    this.getEl('btn-timelapse').addEventListener('click', () => {
-      this.closeSheet();
-      void this.playTimelapse();
-    });
-    this.getEl('btn-open-adjust').addEventListener('click', () => this.openSheet('adjust'));
-    this.getEl('btn-start-select').addEventListener('click', () => {
-      this.isSelectTool = true;
-      this.isFillTool = false;
-      this.closeSheet();
-      this.showToast('Tarik kotak di kanvas untuk Selection & Transform');
-    });
-    this.getEl('btn-clear-layer').addEventListener('click', () => {
-      this.triggerClearWash();
-      this.layers.clearActiveLayer();
-      this.compositeAll();
-      this.updateTopBarState();
-      this.scheduleAutoSave();
-      this.closeSheet();
-      this.showToast('Layer aktif dibersihkan');
-    });
+
+    if (this.actionsTab === 'add') {
+      (this.getEl('act-insert-photo') as HTMLInputElement).addEventListener('change', async (e) => {
+        const file = (e.target as HTMLInputElement).files?.[0];
+        if (!file) return;
+        const img = await blobToImage(file);
+        const cx = -this.transform.tx / this.transform.scale;
+        const cy = -this.transform.ty / this.transform.scale;
+        const w = Math.min(this.logicalW, img.naturalWidth);
+        const h = (img.naturalHeight / img.naturalWidth) * w;
+        this.layers.drawToActiveLayer({ minX: cx, minY: cy, maxX: cx + w, maxY: cy + h }, (ctx) => {
+          ctx.drawImage(img, cx, cy, w, h);
+        });
+        this.compositeAll();
+        this.updateTopBarState();
+        this.scheduleAutoSave();
+        this.closeSheet();
+        this.showToast('Foto ditambahkan ke layer');
+      });
+      this.getEl('act-fill').addEventListener('click', () => {
+        this.setToolMode('fill');
+        this.closeSheet();
+        this.showToast('Ketuk kanvas untuk Bucket Fill');
+      });
+      this.getEl('act-clear').addEventListener('click', () => {
+        this.triggerClearWash();
+        this.layers.clearActiveLayer();
+        this.compositeAll();
+        this.updateTopBarState();
+        this.scheduleAutoSave();
+        this.closeSheet();
+      });
+    } else if (this.actionsTab === 'canvas') {
+      (this.getEl('sel-guide') as HTMLSelectElement).addEventListener('change', (e) => {
+        this.guideMode = (e.target as HTMLSelectElement).value as GuideMode;
+        this.drawGuidesOverlay();
+      });
+      (this.getEl('sel-symmetry') as HTMLSelectElement).addEventListener('change', (e) => {
+        this.symmetryMode = (e.target as HTMLSelectElement).value as SymmetryMode;
+        this.drawGuidesOverlay();
+      });
+      this.getEl('btn-timelapse').addEventListener('click', () => {
+        this.closeSheet();
+        void this.playTimelapse();
+      });
+    } else if (this.actionsTab === 'share') {
+      this.getEl('btn-dl-png').addEventListener('click', async () => {
+        this.downloadBlob(await this.layers.exportPngBlob(true), `${slugifyFilename(this.currentProjectTitle)}.png`);
+        this.showToast('PNG exported');
+      });
+      this.getEl('btn-dl-psd').addEventListener('click', async () => {
+        this.showToast('Generating PSD...');
+        this.downloadBlob(await this.layers.exportPsdBlob(), `${slugifyFilename(this.currentProjectTitle)}.psd`);
+        this.showToast('PSD exported');
+      });
+      this.getEl('btn-dl-svg').addEventListener('click', async () => {
+        this.downloadBlob(await this.layers.exportSvgBlob(), `${slugifyFilename(this.currentProjectTitle)}.svg`);
+        this.showToast('SVG exported');
+      });
+      this.getEl('btn-share-png').addEventListener('click', async () => {
+        const blob = await this.layers.exportPngBlob(true);
+        const file = new File([blob], `${slugifyFilename(this.currentProjectTitle)}.png`, { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: this.currentProjectTitle });
+        } else {
+          this.showToast('Web Share tidak didukung di browser ini');
+        }
+      });
+    } else if (this.actionsTab === 'prefs') {
+      (this.getEl('chk-light') as HTMLInputElement).addEventListener('change', (e) => {
+        document.body.classList.toggle('theme-light', (e.target as HTMLInputElement).checked);
+      });
+      (this.getEl('chk-right') as HTMLInputElement).addEventListener('change', (e) => {
+        document.body.classList.toggle('right-handed', (e.target as HTMLInputElement).checked);
+      });
+      (this.getEl('chk-autohide') as HTMLInputElement).addEventListener('change', (e) => {
+        this.thumbSettings.autoHideUi = (e.target as HTMLInputElement).checked;
+        document.body.classList.toggle('auto-hide-ui', this.thumbSettings.autoHideUi);
+      });
+      (this.getEl('sel-offset') as HTMLSelectElement).addEventListener('change', (e) => {
+        this.thumbSettings.offsetMode = (e.target as HTMLSelectElement).value as ThumbOffsetMode;
+      });
+      (this.getEl('sel-pressure') as HTMLSelectElement).addEventListener('change', (e) => {
+        this.thumbSettings.pressureMode = (e.target as HTMLSelectElement).value as ThumbSettings['pressureMode'];
+      });
+      (this.getEl('rng-stab') as HTMLInputElement).addEventListener('input', (e) => {
+        this.thumbSettings.stabilization = Number((e.target as HTMLInputElement).value);
+        this.filter2D.setStabilization(this.thumbSettings.stabilization);
+      });
+      (this.getEl('chk-zen-music') as HTMLInputElement).addEventListener('change', (e) => {
+        this.zenMusicEnabled = (e.target as HTMLInputElement).checked;
+        this.zenSynth.toggle(this.zenMusicEnabled);
+      });
+    }
   }
 
   private renderAdjustmentsSheet(): void {
     const params: AdjustmentParams = { brightness: 0, contrast: 0, saturation: 0, blur: 0, invert: false };
     this.sheetPanelEl.innerHTML = `
+      <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Adjustments Layer Aktif</h3>
-        <button class="icon-btn" id="close-sheet">✕</button>
+        <h3 class="sheet-title">Adjustments</h3>
+        <button class="pc-round-btn" id="close-sheet">✕</button>
       </div>
-      <div class="setting-row"><span>Brightness</span><input type="range" id="adj-b" min="-80" max="80" value="0" /></div>
-      <div class="setting-row"><span>Contrast</span><input type="range" id="adj-c" min="-80" max="80" value="0" /></div>
-      <div class="setting-row"><span>Saturation</span><input type="range" id="adj-s" min="-100" max="100" value="0" /></div>
-      <div class="setting-row"><span>Blur (px)</span><input type="range" id="adj-blur" min="0" max="12" value="0" /></div>
-      <div class="setting-row"><span>Invert Warna</span><input type="checkbox" id="adj-inv" /></div>
-      <div class="setting-row"><button class="icon-btn active" id="btn-apply-adj" style="width:100%">Terapkan ke Layer</button></div>
+      <div class="pc-card-group">
+        <div class="setting-row"><span>Brightness</span><input type="range" id="adj-b" min="-80" max="80" value="0" /></div>
+        <div class="setting-row"><span>Contrast</span><input type="range" id="adj-c" min="-80" max="80" value="0" /></div>
+        <div class="setting-row"><span>Saturation</span><input type="range" id="adj-s" min="-100" max="100" value="0" /></div>
+        <div class="setting-row"><span>Blur</span><input type="range" id="adj-blur" min="0" max="12" value="0" /></div>
+        <div class="setting-row"><span>Invert</span><input type="checkbox" id="adj-inv" /></div>
+      </div>
+      <button class="pc-action-btn" id="btn-apply-adj" style="width:100%;padding:12px">Apply Adjustment</button>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
     this.getEl('btn-apply-adj').addEventListener('click', () => {
@@ -1240,27 +1418,30 @@ export class SketchApp {
       this.updateTopBarState();
       this.scheduleAutoSave();
       this.closeSheet();
-      this.showToast('Adjustment diterapkan');
+      this.showToast('Adjustment applied');
     });
   }
 
   private renderTransformSheet(): void {
     this.sheetPanelEl.innerHTML = `
+      <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Transform Seleksi</h3>
-        <button class="icon-btn" id="close-sheet">✕</button>
+        <h3 class="sheet-title">Transform</h3>
+        <button class="pc-round-btn" id="close-sheet">✕</button>
       </div>
-      <div class="setting-row"><span>Geser X (px)</span><input type="range" id="tr-dx" min="-200" max="200" value="0" /></div>
-      <div class="setting-row"><span>Geser Y (px)</span><input type="range" id="tr-dy" min="-200" max="200" value="0" /></div>
-      <div class="setting-row"><span>Skala (%)</span><input type="range" id="tr-sc" min="25" max="250" value="100" /></div>
-      <div class="setting-row"><span>Putar (°)</span><input type="range" id="tr-rot" min="-180" max="180" value="0" /></div>
-      <div class="setting-row" style="gap:8px">
-        <button class="icon-btn" id="btn-cancel-tr" style="flex:1">Batal</button>
-        <button class="icon-btn active" id="btn-apply-tr" style="flex:1">Terapkan</button>
+      <div class="pc-card-group">
+        <div class="setting-row"><span>Move X</span><input type="range" id="tr-dx" min="-200" max="200" value="0" /></div>
+        <div class="setting-row"><span>Move Y</span><input type="range" id="tr-dy" min="-200" max="200" value="0" /></div>
+        <div class="setting-row"><span>Uniform Scale</span><input type="range" id="tr-sc" min="25" max="250" value="100" /></div>
+        <div class="setting-row"><span>Rotate</span><input type="range" id="tr-rot" min="-180" max="180" value="0" /></div>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="pc-pill-btn" id="btn-cancel-tr" style="flex:1;padding:12px">Cancel</button>
+        <button class="pc-action-btn" id="btn-apply-tr" style="flex:1;padding:12px">Apply</button>
       </div>
     `;
     const cleanup = () => {
-      this.isSelectTool = false;
+      this.setToolMode('brush');
       this.selectionRect = null;
       this.drawGuidesOverlay();
       this.closeSheet();
@@ -1277,9 +1458,74 @@ export class SketchApp {
         this.compositeAll();
         this.updateTopBarState();
         this.scheduleAutoSave();
-        this.showToast('Transformasi diterapkan');
+        this.showToast('Transform applied');
       }
       cleanup();
+    });
+  }
+
+  private async openGalleryScreen(): Promise<void> {
+    await this.persistNow();
+    const list = await listSketchesFromDB();
+    const cardsHtml = await Promise.all(
+      list.map(async (item) => {
+        const thumbUrl = item.thumbnailBlob ? URL.createObjectURL(item.thumbnailBlob) : '';
+        return `
+          <div class="gallery-card" data-open-id="${item.id}">
+            <div class="gallery-thumb">
+              ${thumbUrl ? `<img src="${thumbUrl}" alt="${item.title}" />` : '<span style="color:#999;font-size:12px">Empty</span>'}
+            </div>
+            <div class="gallery-name">${item.title}</div>
+            <div class="gallery-meta">${item.layers.length} layers • <span data-del-id="${item.id}" style="color:var(--pc-danger)">Delete</span></div>
+          </div>
+        `;
+      })
+    );
+
+    this.galleryScreenEl.innerHTML = `
+      <div class="gallery-header">
+        <div class="gallery-wordmark">ProCraft Web</div>
+        <div style="display:flex;gap:8px">
+          <button class="pc-round-btn" id="gal-new" title="New Canvas">+</button>
+          <button class="pc-round-btn" id="gal-close" title="Back">✕</button>
+        </div>
+      </div>
+      <div class="gallery-grid">${cardsHtml.join('')}</div>
+    `;
+    this.galleryScreenEl.classList.add('open');
+
+    this.getEl('gal-close').addEventListener('click', () => this.galleryScreenEl.classList.remove('open'));
+    this.getEl('gal-new').addEventListener('click', () => {
+      this.currentProjectId = `artwork-${Date.now()}`;
+      this.currentProjectTitle = `Artwork ${list.length + 1}`;
+      this.layers = new LayerManager(this.logicalW, this.logicalH);
+      this.transform = { scale: 1, tx: 0, ty: 0 };
+      this.recordedStrokes = [];
+      this.applyStageTransform();
+      this.updateTopBarState();
+      this.galleryScreenEl.classList.remove('open');
+      this.showToast(`Created ${this.currentProjectTitle}`);
+    });
+
+    this.galleryScreenEl.querySelectorAll<HTMLElement>('[data-del-id]').forEach((del) => {
+      del.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await deleteSketchFromDB(del.dataset.delId!);
+        void this.openGalleryScreen();
+      });
+    });
+
+    this.galleryScreenEl.querySelectorAll<HTMLElement>('[data-open-id]').forEach((card) => {
+      card.addEventListener('click', async () => {
+        const id = card.dataset.openId!;
+        this.currentProjectId = id;
+        this.layers = new LayerManager(this.logicalW, this.logicalH);
+        this.transform = { scale: 1, tx: 0, ty: 0 };
+        await this.restoreFromIndexedDB(id);
+        this.applyStageTransform();
+        this.updateTopBarState();
+        this.galleryScreenEl.classList.remove('open');
+      });
     });
   }
 
@@ -1288,16 +1534,12 @@ export class SketchApp {
       { label: '↩ Undo', fn: () => this.performUndo() },
       { label: '↪ Redo', fn: () => this.performRedo() },
       { label: '🎨 Adjust', fn: () => this.openSheet('adjust') },
+      { label: '🪣 Fill', fn: () => { this.setToolMode('fill'); this.showToast('Bucket Fill'); } },
       { label: '🪞 Simetri', fn: () => {
         const order: SymmetryMode[] = ['none', 'vertical', 'horizontal', 'quad'];
         this.symmetryMode = order[(order.indexOf(this.symmetryMode) + 1) % order.length];
         this.drawGuidesOverlay();
-        this.showToast(`Simetri: ${this.symmetryMode}`);
-      }},
-      { label: '✂️ Seleksi', fn: () => {
-        this.isSelectTool = true;
-        this.isFillTool = false;
-        this.showToast('Tarik kotak di kanvas untuk Seleksi');
+        this.showToast(`Symmetry: ${this.symmetryMode}`);
       }},
       { label: '🧹 Clear', fn: () => {
         this.triggerClearWash();
@@ -1340,6 +1582,12 @@ export class SketchApp {
     window.setTimeout(() => this.clearWashEl.classList.remove('active'), 320);
   }
 
+  private setZenMusicVolume(vol: number): void {
+    if (this.zenMusicEnabled) {
+      this.zenSynth.setActivity(vol > 0.5);
+    }
+  }
+
   private expandSymmetryPoints(pts: RawInputPoint[], mode: SymmetryMode): RawInputPoint[][] {
     if (mode === 'none') return [pts];
     const mirrorX = (arr: RawInputPoint[]) => arr.map((p) => ({ ...p, x: this.logicalW - p.x }));
@@ -1364,7 +1612,7 @@ export class SketchApp {
     const bottom = (this.logicalH - ty) / scale;
 
     if (this.guideMode === 'grid2d') {
-      ctx.strokeStyle = 'rgba(111, 134, 214, 0.25)';
+      ctx.strokeStyle = 'rgba(0, 118, 253, 0.25)';
       ctx.lineWidth = 1 / scale;
       const startX = Math.floor(left / 40) * 40;
       const startY = Math.floor(top / 40) * 40;
@@ -1381,7 +1629,7 @@ export class SketchApp {
         ctx.stroke();
       }
     } else if (this.guideMode === 'isometric') {
-      ctx.strokeStyle = 'rgba(111, 134, 214, 0.22)';
+      ctx.strokeStyle = 'rgba(0, 118, 253, 0.22)';
       ctx.lineWidth = 1 / scale;
       const step = 48;
       const h = bottom - top;
@@ -1399,7 +1647,7 @@ export class SketchApp {
     }
 
     if (this.symmetryMode === 'vertical' || this.symmetryMode === 'quad') {
-      ctx.strokeStyle = 'rgba(245, 158, 11, 0.6)';
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)';
       ctx.lineWidth = 1.5 / scale;
       ctx.setLineDash([6 / scale, 6 / scale]);
       ctx.beginPath();
@@ -1408,7 +1656,7 @@ export class SketchApp {
       ctx.stroke();
     }
     if (this.symmetryMode === 'horizontal' || this.symmetryMode === 'quad') {
-      ctx.strokeStyle = 'rgba(245, 158, 11, 0.6)';
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)';
       ctx.lineWidth = 1.5 / scale;
       ctx.setLineDash([6 / scale, 6 / scale]);
       ctx.beginPath();
@@ -1418,7 +1666,7 @@ export class SketchApp {
     }
 
     if (this.selectionRect) {
-      ctx.strokeStyle = '#3b82f6';
+      ctx.strokeStyle = '#0076fd';
       ctx.lineWidth = 2 / scale;
       ctx.setLineDash([6 / scale, 4 / scale]);
       ctx.strokeRect(
@@ -1433,10 +1681,10 @@ export class SketchApp {
 
   private async playTimelapse(): Promise<void> {
     if (this.recordedStrokes.length === 0) {
-      this.showToast('Belum ada goresan terekam untuk Time-Lapse');
+      this.showToast('No strokes recorded yet');
       return;
     }
-    this.showToast(`Memutar Time-Lapse (${this.recordedStrokes.length} goresan)...`);
+    this.showToast(`Time-Lapse (${this.recordedStrokes.length} strokes)...`);
     const ctx = this.displayCtx;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1459,17 +1707,10 @@ export class SketchApp {
           const strokePts = computeStrokePoints(pts, preset, this.thumbSettings.pressureMode);
           renderFlowerStroke(ctx, strokePts, rec.flowerUrl);
         } else {
-          renderPerfectFreehandStroke(
-            ctx,
-            pts,
-            preset,
-            rec.color,
-            this.thumbSettings.pressureMode,
-            true
-          );
+          renderPerfectFreehandStroke(ctx, pts, preset, rec.color, this.thumbSettings.pressureMode, true);
         }
       }
-      await new Promise((r) => setTimeout(r, 90));
+      await new Promise((r) => setTimeout(r, 85));
     }
     ctx.restore();
     window.setTimeout(() => this.compositeAll(), 700);
@@ -1477,13 +1718,13 @@ export class SketchApp {
 
   private scheduleAutoSave(): void {
     this.hasUnsavedChanges = true;
-    this.saveBadgeEl.textContent = 'Menyimpan...';
     if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
     this.autoSaveTimer = window.setTimeout(() => void this.persistNow(), 5000);
   }
 
   private async persistNow(): Promise<void> {
     try {
+      const thumbBlob = await canvasToBlob(this.displayCanvas);
       const serialized = await Promise.all(
         this.layers.layers.map(async (l) => ({
           id: l.id,
@@ -1500,23 +1741,26 @@ export class SketchApp {
         }))
       );
       await saveSketchToDB({
+        id: this.currentProjectId,
+        title: this.currentProjectTitle,
         updatedAt: Date.now(),
         backgroundColor: this.layers.backgroundColor,
         activeIndex: this.layers.activeIndex,
+        thumbnailBlob: thumbBlob,
         layers: serialized
       });
       this.hasUnsavedChanges = false;
-      this.saveBadgeEl.textContent = 'Tersimpan';
     } catch {
-      this.saveBadgeEl.textContent = 'Gagal simpan';
+      // Abaikan jika gagal
     }
   }
 
-  private async restoreFromIndexedDB(): Promise<void> {
+  private async restoreFromIndexedDB(id: string): Promise<void> {
     try {
-      const saved = await loadSketchFromDB();
+      const saved = await loadSketchFromDB(id);
       if (!saved || saved.layers.length === 0) return;
 
+      this.currentProjectTitle = saved.title || 'Artwork 1';
       while (this.layers.layers.length < saved.layers.length) {
         this.layers.addLayer();
       }
@@ -1537,7 +1781,6 @@ export class SketchApp {
         }
       }
       this.layers.activeIndex = Math.min(saved.activeIndex, this.layers.layers.length - 1);
-      this.saveBadgeEl.textContent = 'Dipulihkan';
     } catch {
       // Abaikan jika baru pertama kali
     }
@@ -1549,17 +1792,11 @@ export class SketchApp {
         void this.persistNow();
       }
     });
-
     window.addEventListener('popstate', () => {
-      if (this.activeSheet) {
-        this.closeSheet();
-      }
+      if (this.activeSheet) this.closeSheet();
     });
-
     window.addEventListener('beforeunload', (e) => {
-      if (this.hasUnsavedChanges) {
-        e.preventDefault();
-      }
+      if (this.hasUnsavedChanges) e.preventDefault();
     });
   }
 

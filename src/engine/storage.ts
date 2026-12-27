@@ -1,9 +1,9 @@
 import type { BlendMode } from './types';
 
 const DB_NAME = 'notesketch13_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = 'sketches';
-const ACTIVE_KEY = 'current_infinite_sketch';
+export const DEFAULT_PROJECT_ID = 'artwork-default';
 
 export interface SerializedTile {
   key: string;
@@ -21,9 +21,11 @@ export interface SerializedLayer {
 
 export interface SavedSketchPayload {
   id: string;
+  title: string;
   updatedAt: number;
   backgroundColor: string;
   activeIndex: number;
+  thumbnailBlob?: Blob;
   layers: SerializedLayer[];
 }
 
@@ -41,23 +43,47 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveSketchToDB(payload: Omit<SavedSketchPayload, 'id'>): Promise<void> {
+export async function saveSketchToDB(payload: SavedSketchPayload): Promise<void> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put({ id: ACTIVE_KEY, ...payload });
+    tx.objectStore(STORE_NAME).put(payload);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
 }
 
-export async function loadSketchFromDB(): Promise<SavedSketchPayload | null> {
+export async function loadSketchFromDB(id = DEFAULT_PROJECT_ID): Promise<SavedSketchPayload | null> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).get(ACTIVE_KEY);
+    const req = tx.objectStore(STORE_NAME).get(id);
     req.onsuccess = () => resolve((req.result as SavedSketchPayload) ?? null);
     req.onerror = () => reject(req.error);
+  });
+}
+
+export async function listSketchesFromDB(): Promise<SavedSketchPayload[]> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).getAll();
+    req.onsuccess = () => {
+      const list = (req.result as SavedSketchPayload[]) ?? [];
+      list.sort((a, b) => b.updatedAt - a.updatedAt);
+      resolve(list);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function deleteSketchFromDB(id: string): Promise<void> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
   });
 }
 
