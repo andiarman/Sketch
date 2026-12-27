@@ -522,11 +522,11 @@ function applyLobbyEventJson(rawText: string, target: Map<string, OpenRoomListin
     const msg = JSON.parse(bodyStr);
     if (msg?.kind === 'room' && msg.listing?.roomCode) {
       const r = msg.listing as OpenRoomListing;
-      if (Date.now() - r.updatedAt < 50000) {
-        const prev = target.get(r.roomCode);
-        if (!prev || r.updatedAt >= prev.updatedAt) {
-          target.set(r.roomCode, r);
-        }
+      const serverTs = typeof ev.time === 'number' ? ev.time * 1000 : Date.now();
+      r.updatedAt = serverTs;
+      const prev = target.get(r.roomCode);
+      if (!prev || r.updatedAt >= prev.updatedAt) {
+        target.set(r.roomCode, r);
       }
     } else if (msg?.kind === 'close' && msg.roomCode) {
       target.delete(msg.roomCode);
@@ -543,14 +543,14 @@ export async function fetchOpenCollabRooms(): Promise<OpenRoomListing[]> {
       const map = JSON.parse(raw) as Record<string, OpenRoomListing>;
       const now = Date.now();
       for (const [k, r] of Object.entries(map)) {
-        if (r && now - r.updatedAt < 45000) collected.set(k, r);
+        if (r && now - r.updatedAt < 90000) collected.set(k, r);
       }
     }
   } catch {}
 
   try {
     const ctrl = new AbortController();
-    const t = window.setTimeout(() => ctrl.abort(), 3000);
+    const t = window.setTimeout(() => ctrl.abort(), 3500);
     const res = await fetch(`${NTFY_LOBBY_URL}/json?poll=1&since=2m`, { signal: ctrl.signal });
     clearTimeout(t);
     if (res.ok) {
@@ -561,8 +561,7 @@ export async function fetchOpenCollabRooms(): Promise<OpenRoomListing[]> {
     }
   } catch {}
 
-  const now = Date.now();
-  return Array.from(collected.values()).filter((r) => now - r.updatedAt < 45000);
+  return Array.from(collected.values());
 }
 
 export function subscribeOpenCollabRooms(onRooms: (rooms: OpenRoomListing[]) => void): () => void {
@@ -572,20 +571,21 @@ export function subscribeOpenCollabRooms(onRooms: (rooms: OpenRoomListing[]) => 
 
   const emit = () => {
     if (closed) return;
-    const now = Date.now();
-    for (const [k, r] of liveMap.entries()) {
-      if (now - r.updatedAt >= 45000) liveMap.delete(k);
-    }
     onRooms(Array.from(liveMap.values()));
   };
 
-  void fetchOpenCollabRooms().then((initial) => {
-    for (const r of initial) liveMap.set(r.roomCode, r);
-    emit();
-  });
+  const pollOnce = () => {
+    void fetchOpenCollabRooms().then((initial) => {
+      liveMap.clear();
+      for (const r of initial) liveMap.set(r.roomCode, r);
+      emit();
+    });
+  };
+  pollOnce();
+  const pollTimer = window.setInterval(pollOnce, 5000);
 
   try {
-    es = new EventSource(`${NTFY_LOBBY_URL}/sse?since=1m`);
+    es = new EventSource(`${NTFY_LOBBY_URL}/sse?since=2m`);
     es.onmessage = (e) => {
       applyLobbyEventJson(e.data, liveMap);
       emit();
@@ -594,6 +594,7 @@ export function subscribeOpenCollabRooms(onRooms: (rooms: OpenRoomListing[]) => 
 
   return () => {
     closed = true;
+    clearInterval(pollTimer);
     try { es?.close(); } catch {}
   };
 }

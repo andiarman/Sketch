@@ -4171,8 +4171,9 @@ export class SketchApp {
         updatedAt: Date.now()
       });
     };
-    setTimeout(announce, 500);
-    this.lobbyTimer = window.setInterval(announce, 12000);
+    announce();
+    setTimeout(announce, 1500);
+    this.lobbyTimer = window.setInterval(announce, 10000);
     this.updateCollabHud();
   }
 
