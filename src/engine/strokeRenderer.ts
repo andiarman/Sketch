@@ -22,6 +22,17 @@ export interface ProcraftBrushSet {
 
 function inferEngineForSet(setName: string, b: BrushPreset): BrushEngineKind {
   if (b.engine) return b.engine;
+  const n = b.name.toLowerCase();
+
+  // Name-level overrides for mixed/specialty sets so each brush matches its exact description
+  if (n.includes('hair') || n.includes('stubble') || n.includes('bristle')) return 'oil';
+  if (n.includes('smoke') || n.includes('cloud') || n.includes('mist') || n.includes('snow') || n.includes('rain') || n.includes('spray') || n.includes('flare') || n.includes('bokeh') || n.includes('nebula')) return 'spray';
+  if (n.includes('lightpen')) return 'ink';
+  if (n.includes('water') || n.includes('ocean') || n.includes('wash') || n.includes('glaze') || n.includes('blotch')) return 'watercolor';
+  if (n.includes('bamboo') || n.includes('twig') || n.includes('reed') || n.includes('grass')) return 'sumie';
+  if (n.includes('clay')) return 'gouache';
+  if (n.includes('charcoal') || n.includes('ash') || n.includes('stone') || n.includes('concrete') || n.includes('rusted') || n.includes('grit') || n.includes('noise') || n.includes('skin')) return 'charcoal';
+
   switch (setName) {
     case 'Pencils':
       return 'pencil';
