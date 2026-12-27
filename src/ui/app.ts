@@ -969,6 +969,11 @@ export class SketchApp {
 
     document.body.classList.add('is-drawing');
     this.setZenMusicVolume(0.85);
+    try {
+      if (e.pointerType === 'touch' && typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate(4);
+      }
+    } catch {}
     this.updateCrosshair(e.clientX, e.clientY, e.pointerType === 'touch');
     this.renderLivePreview([]);
   }
@@ -996,20 +1001,30 @@ export class SketchApp {
     }
 
     const predictedRaw: RawInputPoint[] = [];
-    if (typeof e.getPredictedEvents === 'function') {
+    if (typeof e.getPredictedEvents === 'function' && this.rawStroke.length >= 2) {
+      const lastReal = this.rawStroke[this.rawStroke.length - 1];
+      const prevReal = this.rawStroke[this.rawStroke.length - 2];
+      const vx = lastReal.x - prevReal.x;
+      const vy = lastReal.y - prevReal.y;
       for (const pred of e.getPredictedEvents()) {
         const pos = this.clientToCanvas(pred.clientX, pred.clientY, pred.pointerType);
-        predictedRaw.push({
-          x: pos.x,
-          y: pos.y,
-          timeStamp: pred.timeStamp,
-          pressure: pred.pressure,
-          width: pred.width,
-          height: pred.height,
-          pointerType: pred.pointerType,
-          tiltX: pred.tiltX,
-          tiltY: pred.tiltY
-        });
+        const dx = pos.x - lastReal.x;
+        const dy = pos.y - lastReal.y;
+        const dist = Math.hypot(dx, dy);
+        // Anti-overshoot: ignore predicted points that jump > 4px or reverse direction during wiggle
+        if (dist <= 4 && dx * vx + dy * vy >= 0) {
+          predictedRaw.push({
+            x: pos.x,
+            y: pos.y,
+            timeStamp: pred.timeStamp,
+            pressure: pred.pressure,
+            width: pred.width,
+            height: pred.height,
+            pointerType: pred.pointerType,
+            tiltX: pred.tiltX,
+            tiltY: pred.tiltY
+          });
+        }
       }
     }
 

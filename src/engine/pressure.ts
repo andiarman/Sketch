@@ -76,9 +76,9 @@ export function computeStrokePoints(
     const tiltDeg = p.pointerType === 'pen' ? Math.hypot(p.tiltX ?? 0, p.tiltY ?? 0) : 0;
     const tiltBoost = Math.min(1, tiltDeg / 65);
 
-    // Rumus radius variabel
-    let radius = baseRadius * (0.5 + (smoothedPressure - 0.5) * preset.thinning * 1.4) * (1 + tiltBoost * 0.65);
-    radius = Math.max(0.45, radius);
+    // Rumus radius variabel (clamped untuk mencegah lonjakan saat tekan-tahan-goyang)
+    let radius = baseRadius * (0.5 + (smoothedPressure - 0.5) * preset.thinning * 1.4) * (1 + tiltBoost * 0.55);
+    radius = clamp(radius, 0.45, Math.max(1.5, baseRadius * 1.65));
 
     // Taper awal & akhir agar ujung goresan meruncing
     const dStart = cumDist[i];

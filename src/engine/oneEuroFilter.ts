@@ -65,13 +65,17 @@ export class OneEuroFilter {
       return this.xFilter.filter(value, 1.0);
     }
 
-    const dtSec = Math.max((timeStampMs - this.lastTime) / 1000, 1 / 480);
+    const dtSec = Math.min(0.05, Math.max((timeStampMs - this.lastTime) / 1000, 1 / 240));
     this.lastTime = timeStampMs;
 
     const prev = this.xFilter.lastValue() ?? value;
-    const dx = (value - prev) / dtSec;
-    const edx = this.dxFilter.filter(dx, this.alpha(this.dCutoff, dtSec));
-    const cutoff = this.minCutoff + this.beta * Math.abs(edx);
+    const rawDx = (value - prev) / dtSec;
+    const dx = Math.max(-4500, Math.min(4500, rawDx));
+    const prevEdx = this.dxFilter.lastValue();
+    // 2026 Anti-Overshoot: damp derivative on direction reversal (press-hold + wiggle)
+    const dampedDx = prevEdx !== null && dx * prevEdx < 0 ? dx * 0.3 : dx;
+    const edx = this.dxFilter.filter(dampedDx, this.alpha(this.dCutoff, dtSec));
+    const cutoff = Math.min(28, this.minCutoff + this.beta * Math.abs(edx));
 
     return this.xFilter.filter(value, this.alpha(cutoff, dtSec));
   }

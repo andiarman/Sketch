@@ -721,15 +721,18 @@ function renderStampStroke(
       baseSize * sizeFromPressure * taperMul * sizeJitterMul * tiltWidthMul
     );
 
-    const spread = baseSize * (scatter * 0.95 + jitterLateral * 0.55);
+    const spreadScale = Math.min(1, totalLen / Math.max(6, baseSize * 0.6));
+    const spread = baseSize * (scatter * 0.85 + jitterLateral * 0.45) * spreadScale;
     const perpX = -Math.sin(angle);
     const perpY = Math.cos(angle);
     const latOffset = (rand() - 0.5) * 2 * spread;
-    const linOffset = (rand() - 0.5) * baseSize * scatter * 0.5;
+    const linOffset = (rand() - 0.5) * baseSize * scatter * 0.38 * spreadScale;
     const px = x + perpX * latOffset + Math.cos(angle) * linOffset;
     const py = y + perpY * latOffset + Math.sin(angle) * linOffset;
 
-    let baseAlpha = preset.minOpacity + (preset.maxOpacity - preset.minOpacity) * pressure;
+    // 2026 Dwell Pigment Pooling: holding/slow strokes deepen saturation slightly
+    const dwellPool = 1 + Math.max(0, 0.8 - pressure) * 0.08;
+    let baseAlpha = (preset.minOpacity + (preset.maxOpacity - preset.minOpacity) * pressure) * dwellPool;
     if (engine === 'watercolor') {
       baseAlpha = Math.min(0.28, Math.max(0.08, baseAlpha * flow * 0.34));
     } else if (engine === 'marker') {
@@ -933,11 +936,23 @@ export function renderPerfectFreehandStroke(
   });
   avgTiltBoost = samples.length > 0 ? avgTiltBoost / samples.length : 0;
 
+  // Anti-Overshoot Wiggle Detection: when user presses, holds & wiggles rapidly,
+  // reduce streamline so perfect-freehand hugs the tip instead of rubber-banding/flinging
+  let reversals = 0;
+  for (let i = 2; i < samples.length; i++) {
+    const ax = samples[i - 1].x - samples[i - 2].x;
+    const ay = samples[i - 1].y - samples[i - 2].y;
+    const bx = samples[i].x - samples[i - 1].x;
+    const by = samples[i].y - samples[i - 1].y;
+    if (ax * bx + ay * by < -0.5) reversals++;
+  }
+  const effectiveStreamline = reversals >= 2 ? Math.min(preset.streamline, 0.22) : preset.streamline;
+
   const outline = getStroke(inputPts, {
-    size: preset.size * (1 + avgTiltBoost * 0.5),
+    size: preset.size * (1 + avgTiltBoost * 0.45),
     thinning: nibFlat > 0.02 ? Math.max(0.35, preset.thinning) : preset.thinning,
-    smoothing: 0.62,
-    streamline: preset.streamline,
+    smoothing: reversals >= 2 ? 0.45 : 0.62,
+    streamline: effectiveStreamline,
     easing: (t) => t * (2 - t),
     simulatePressure: false,
     start: {
