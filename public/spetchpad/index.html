@@ -10461,13 +10461,24 @@ function doPan(e,overrideCX,overrideCY){
 function onDown(e){
   _undoGest++;   // 136e: one press = one undo group for the eraser
   _mtStart(e);
-  if(window._pc3dPanMode&&e.touches){
-    if(e.touches.length===1){
+  if(window._pc3dPanMode){
+    if(e.touches&&e.touches.length===2){
+      cancelDraw();
+      cam.active=false;cam.panActive=true;threeFingerPan=false;tf3Anchor=null;
+      const d=pinchD(e);
+      lastPD=d;_twoFingerLock='both';_twoFingerStartD=d;
+      const cx=(e.touches[0].clientX+e.touches[1].clientX)/2,cy=(e.touches[0].clientY+e.touches[1].clientY)/2;
+      cam._panPrevX=cx;cam._panPrevY=cy;
+      return;
+    }
+    if(!e.touches||e.touches.length===1){
       cancelDraw();
       startPan(e);
       return;
     }
-    if(e.touches.length===2){
+  }
+  if(window._pc3dPutarMode){
+    if(e.touches&&e.touches.length===2){
       cancelDraw();
       cam.active=false;cam.panActive=true;threeFingerPan=false;tf3Anchor=null;
       const d=pinchD(e);
@@ -10476,20 +10487,9 @@ function onDown(e){
       cam._panPrevX=cx;cam._panPrevY=cy;
       return;
     }
-  }
-  if(window._pc3dPutarMode&&e.touches){
-    if(e.touches.length===1){
+    if(!e.touches||e.touches.length===1){
       cancelDraw();
       startOrbit(e);
-      return;
-    }
-    if(e.touches.length===2){
-      cancelDraw();
-      cam.active=false;cam.panActive=true;threeFingerPan=false;tf3Anchor=null;
-      const d=pinchD(e);
-      lastPD=d;_twoFingerLock='both';_twoFingerStartD=d;
-      const cx=(e.touches[0].clientX+e.touches[1].clientX)/2,cy=(e.touches[0].clientY+e.touches[1].clientY)/2;
-      cam._panPrevX=cx;cam._panPrevY=cy;
       return;
     }
   }
