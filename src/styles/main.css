@@ -1267,16 +1267,16 @@ body.right-handed .pc-drag-card {
   left: 50%;
   bottom: calc(68px + var(--safe-bottom));
   transform: translateX(-50%);
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - 20px);
   background: var(--pc-capsule);
   border: 0.5px solid var(--pc-capsule-edge);
-  border-radius: 22px;
-  padding: 5px 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  border-radius: 26px;
+  padding: 8px 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
   z-index: 22;
   display: none;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .anim-bar.open {
@@ -1286,17 +1286,19 @@ body.right-handed .pc-drag-card {
 @media (min-width: 768px) {
   .anim-bar {
     bottom: calc(18px + var(--safe-bottom));
+    padding: 10px 16px;
+    gap: 10px;
   }
 }
 
 .anim-btn {
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   border: none;
   background: var(--pc-capsule-well);
   color: var(--pc-glyph);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
@@ -1311,7 +1313,7 @@ body.right-handed .pc-drag-card {
 }
 
 .anim-counter {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--pc-gallery-name);
   flex-shrink: 0;
@@ -1319,45 +1321,79 @@ body.right-handed .pc-drag-card {
 
 .anim-frames-strip {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   overflow-x: auto;
-  max-width: 170px;
+  max-width: 48vw;
   scrollbar-width: none;
 }
 
 @media (min-width: 768px) {
+  .anim-btn {
+    width: 42px;
+    height: 42px;
+  }
   .anim-frames-strip {
-    max-width: 340px;
+    max-width: 520px;
+    gap: 8px;
   }
 }
 
 .anim-frame-chip {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 8px;
-  border: 1px solid var(--pc-capsule-edge);
-  background: var(--pc-capsule-well);
-  color: var(--pc-glyph);
-  font-size: 11px;
-  font-weight: 600;
+  position: relative;
+  width: 52px;
+  height: 40px;
+  padding: 0;
+  border-radius: 10px;
+  border: 2px solid var(--pc-capsule-edge);
+  background: #ffffff;
+  overflow: hidden;
   cursor: pointer;
   flex-shrink: 0;
 }
 
+@media (min-width: 768px) {
+  .anim-frame-chip {
+    width: 68px;
+    height: 50px;
+    border-radius: 12px;
+  }
+}
+
 .anim-frame-chip.active {
-  background: var(--pc-accent);
   border-color: var(--pc-accent);
+  box-shadow: 0 0 0 2px rgba(0, 118, 253, 0.35);
+}
+
+.anim-thumb-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+.anim-thumb-idx {
+  position: absolute;
+  left: 3px;
+  bottom: 2px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.62);
   color: #ffffff;
+  pointer-events: none;
 }
 
 .anim-fps-sel {
-  height: 28px;
-  border-radius: 8px;
+  height: 34px;
+  border-radius: 10px;
   border: 1px solid var(--pc-capsule-edge);
   background: var(--pc-capsule-well);
   color: var(--pc-glyph);
-  font-size: 11px;
-  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 6px;
 }
 
 .pc-svg-icon {

@@ -951,6 +951,7 @@ export class SketchApp {
     this.rawStroke = [];
     this.compositeAll();
     this.updateTopBarState();
+    this.updateActiveFrameThumbnail();
     this.scheduleAutoSave();
   }
 
@@ -1049,6 +1050,7 @@ export class SketchApp {
     if (this.layers.undo()) {
       this.compositeAll();
       this.updateTopBarState();
+      this.updateActiveFrameThumbnail();
       this.scheduleAutoSave();
       this.showToast('Undo');
     }
@@ -1058,6 +1060,7 @@ export class SketchApp {
     if (this.layers.redo()) {
       this.compositeAll();
       this.updateTopBarState();
+      this.updateActiveFrameThumbnail();
       this.scheduleAutoSave();
       this.showToast('Redo');
     }
@@ -2201,6 +2204,16 @@ export class SketchApp {
     this.renderAnimTimelineBar();
   }
 
+  private updateActiveFrameThumbnail(): void {
+    if (this.layers.canvasMode !== 'animation') return;
+    const canvas = document.querySelector<HTMLCanvasElement>(
+      `[data-anim-thumb="${this.layers.activeIndex}"]`
+    );
+    if (canvas) {
+      this.layers.renderLayerThumbnailToCanvas(this.layers.activeIndex, canvas);
+    }
+  }
+
   private renderAnimTimelineBar(): void {
     const bar = document.getElementById('anim-bar');
     if (!bar) return;
@@ -2213,19 +2226,22 @@ export class SketchApp {
     const framesHtml = this.layers.layers
       .map(
         (_, idx) =>
-          `<button class="anim-frame-chip ${idx === this.layers.activeIndex ? 'active' : ''}" data-anim-f="${idx}">F${idx + 1}</button>`
+          `<button class="anim-frame-chip ${idx === this.layers.activeIndex ? 'active' : ''}" data-anim-f="${idx}" title="Frame ${idx + 1}">
+            <canvas class="anim-thumb-canvas" width="96" height="72" data-anim-thumb="${idx}"></canvas>
+            <span class="anim-thumb-idx">${idx + 1}</span>
+          </button>`
       )
       .join('');
 
     bar.innerHTML = `
       <button class="anim-btn ${this.layers.isPlayingAnimation ? 'playing' : ''}" id="anim-play" title="Play / Pause Animasi">
-        ${pcSvg(this.layers.isPlayingAnimation ? 'pause' : 'play', 15)}
+        ${pcSvg(this.layers.isPlayingAnimation ? 'pause' : 'play', 18)}
       </button>
       <span class="anim-counter" id="anim-frame-counter">${this.layers.activeIndex + 1}/${this.layers.layers.length}</span>
       <div class="anim-frames-strip">${framesHtml}</div>
-      <button class="anim-btn" id="anim-add-f" title="Tambah Frame Baru">${pcSvg('plus', 15)}</button>
-      <button class="anim-btn" id="anim-dup-f" title="Duplikat Frame">${pcSvg('copy', 15)}</button>
-      <button class="anim-btn ${this.layers.onionSkin ? 'playing' : ''}" id="anim-onion" title="Onion Skin">${pcSvg('onion', 15)}</button>
+      <button class="anim-btn" id="anim-add-f" title="Tambah Frame Baru">${pcSvg('plus', 18)}</button>
+      <button class="anim-btn" id="anim-dup-f" title="Duplikat Frame">${pcSvg('copy', 17)}</button>
+      <button class="anim-btn ${this.layers.onionSkin ? 'playing' : ''}" id="anim-onion" title="Onion Skin">${pcSvg('onion', 18)}</button>
       <select class="anim-fps-sel" id="anim-fps-sel" title="FPS">
         ${[4, 8, 12, 24]
           .map((f) => `<option value="${f}" ${this.animationFps === f ? 'selected' : ''}>${f}fps</option>`)
@@ -2233,6 +2249,11 @@ export class SketchApp {
       </select>
     `;
     bar.classList.add('open');
+
+    bar.querySelectorAll<HTMLCanvasElement>('[data-anim-thumb]').forEach((thumbCanvas) => {
+      const idx = Number(thumbCanvas.dataset.animThumb);
+      this.layers.renderLayerThumbnailToCanvas(idx, thumbCanvas);
+    });
 
     document.getElementById('anim-play')?.addEventListener('click', () => this.toggleAnimationPlayback());
     document.getElementById('anim-add-f')?.addEventListener('click', () => {

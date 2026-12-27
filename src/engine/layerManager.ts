@@ -907,6 +907,44 @@ export class LayerManager {
     targetCtx.restore();
   }
 
+  renderLayerThumbnailToCanvas(layerIndex: number, targetCanvas: HTMLCanvasElement): void {
+    const layer = this.layers[layerIndex];
+    const ctx = targetCanvas.getContext('2d');
+    if (!layer || !ctx) return;
+
+    const tw = targetCanvas.width;
+    const th = targetCanvas.height;
+    const bounds = this.getContentBounds();
+    const bw = Math.max(1, bounds.width);
+    const bh = Math.max(1, bounds.height);
+    const scale = Math.min(tw / bw, th / bh);
+    const ox = (tw - bw * scale) * 0.5 - bounds.minX * scale;
+    const oy = (th - bh * scale) * 0.5 - bounds.minY * scale;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = this.backgroundColor;
+    ctx.fillRect(0, 0, tw, th);
+    ctx.setTransform(scale, 0, 0, scale, ox, oy);
+
+    for (const [key, tile] of layer.tiles.entries()) {
+      const { tx, ty } = parseTileKey(key);
+      ctx.drawImage(tile, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+    }
+    this.renderVectorsToContext(
+      ctx,
+      layer.vectors,
+      {
+        minX: bounds.minX,
+        minY: bounds.minY,
+        maxX: bounds.minX + bw,
+        maxY: bounds.minY + bh
+      },
+      layer.alphaLock
+    );
+    ctx.restore();
+  }
+
   getContentBounds(): { minX: number; minY: number; width: number; height: number } {
     if (this.canvasMode !== 'infinity' && this.canvasWidth > 0 && this.canvasHeight > 0) {
       return { minX: 0, minY: 0, width: this.canvasWidth, height: this.canvasHeight };
