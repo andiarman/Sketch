@@ -715,6 +715,30 @@ export class SketchApp {
 
     this.viewportEl.addEventListener('pointerup', handlePointerEnd);
     this.viewportEl.addEventListener('pointercancel', handlePointerEnd);
+
+    // Dukungan Mouse Wheel Zoom & Trackpad Pan di browser desktop
+    this.viewportEl.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        if (e.ctrlKey || !e.shiftKey) {
+          const factor = e.deltaY < 0 ? 1.08 : 0.92;
+          const nextScale = Math.max(0.05, Math.min(12.0, this.transform.scale * factor));
+          const ratio = nextScale / this.transform.scale;
+          const rect = this.viewportEl.getBoundingClientRect();
+          const cx = e.clientX - rect.left;
+          const cy = e.clientY - rect.top;
+          this.transform.tx = cx - (cx - this.transform.tx) * ratio;
+          this.transform.ty = cy - (cy - this.transform.ty) * ratio;
+          this.transform.scale = nextScale;
+        } else {
+          this.transform.tx -= e.deltaX;
+          this.transform.ty -= e.deltaY;
+        }
+        this.applyStageTransform();
+      },
+      { passive: false }
+    );
   }
 
   private clearTimers(): void {
