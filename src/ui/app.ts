@@ -113,10 +113,8 @@ export class SketchApp {
   private viewportEl!: HTMLElement;
   private displayCanvas!: HTMLCanvasElement;
   private displayCtx!: CanvasRenderingContext2D;
-  private liveBaseCanvas: HTMLCanvasElement = document.createElement('canvas');
-  private liveBaseCtx: CanvasRenderingContext2D | null = this.liveBaseCanvas.getContext('2d');
-  private hasLiveBase = false;
   private previewCanvas!: HTMLCanvasElement;
+  private rafNavId: number | null = null;
   private previewCtx!: CanvasRenderingContext2D;
   private guidesCanvas!: HTMLCanvasElement;
   private guidesCtx!: CanvasRenderingContext2D;
@@ -429,7 +427,7 @@ export class SketchApp {
     }
 
     const dCtx =
-      this.displayCanvas.getContext('2d', { alpha: false, desynchronized: true }) ??
+      this.displayCanvas.getContext('2d', { alpha: false }) ??
       this.displayCanvas.getContext('2d');
     const pCtx = this.previewCanvas.getContext('2d');
     const gCtx = this.guidesCanvas.getContext('2d');
@@ -443,8 +441,13 @@ export class SketchApp {
   private applyStageTransform(): void {
     const zoomBtn = document.getElementById('btn-zoom-reset');
     if (zoomBtn) zoomBtn.textContent = `${Math.round(this.transform.scale * 100)}%`;
-    this.compositeAll(true);
-    this.drawGuidesOverlay();
+    if (this.rafNavId === null) {
+      this.rafNavId = requestAnimationFrame(() => {
+        this.rafNavId = null;
+        this.compositeAll(true);
+        this.drawGuidesOverlay();
+      });
+    }
     if (this.navCrispTimer) clearTimeout(this.navCrispTimer);
     this.navCrispTimer = window.setTimeout(() => {
       this.compositeAll(false);
@@ -952,18 +955,6 @@ export class SketchApp {
     this.quickShapeSnapped = false;
     this.filter2D.reset();
     this.rawStroke = [];
-    this.hasLiveBase = false;
-    if (this.liveBaseCtx && this.displayCanvas.width > 0 && this.displayCanvas.height > 0) {
-      if (
-        this.liveBaseCanvas.width !== this.displayCanvas.width ||
-        this.liveBaseCanvas.height !== this.displayCanvas.height
-      ) {
-        this.liveBaseCanvas.width = this.displayCanvas.width;
-        this.liveBaseCanvas.height = this.displayCanvas.height;
-      }
-      this.liveBaseCtx.drawImage(this.displayCanvas, 0, 0);
-      this.hasLiveBase = true;
-    }
 
     if (e.pointerType === 'pen' && !this.notifiedPen) {
       this.notifiedPen = true;
@@ -1222,13 +1213,6 @@ export class SketchApp {
     document.body.classList.remove('is-drawing');
     this.updateCrosshair(0, 0, false);
     this.clearPreviewCanvas();
-    if (this.hasLiveBase) {
-      this.hasLiveBase = false;
-      this.displayCtx.save();
-      this.displayCtx.setTransform(1, 0, 0, 1, 0, 0);
-      this.displayCtx.drawImage(this.liveBaseCanvas, 0, 0);
-      this.displayCtx.restore();
-    }
   }
 
   private clearPreviewCanvas(): void {
@@ -1239,21 +1223,12 @@ export class SketchApp {
   }
 
   private renderLivePreview(predictedTail: RawInputPoint[]): void {
-    const useDirectOpaque = this.hasLiveBase;
-    const targetCtx = useDirectOpaque ? this.displayCtx : this.previewCtx;
-    if (useDirectOpaque) {
-      targetCtx.save();
-      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-      targetCtx.drawImage(this.liveBaseCanvas, 0, 0);
-      targetCtx.restore();
-    } else {
-      this.clearPreviewCanvas();
-    }
+    this.clearPreviewCanvas();
     const preset = this.getActivePreset();
     const combined = predictedTail.length > 0 ? [...this.rawStroke, ...predictedTail] : this.rawStroke;
 
-    targetCtx.save();
-    targetCtx.setTransform(
+    this.previewCtx.save();
+    this.previewCtx.setTransform(
       this.transform.scale * this.layers.dpr,
       0,
       0,
@@ -1265,10 +1240,10 @@ export class SketchApp {
     for (const symPts of symStrokes) {
       if (preset.isFlower) {
         const pts = computeStrokePoints(symPts, preset, this.thumbSettings.pressureMode);
-        renderFlowerStroke(targetCtx, pts, this.activeFlowerUrl);
+        renderFlowerStroke(this.previewCtx, pts, this.activeFlowerUrl);
       } else {
         renderPerfectFreehandStroke(
-          targetCtx,
+          this.previewCtx,
           symPts,
           { ...preset, isEraser: false },
           preset.isEraser ? 'rgba(239,68,68,0.45)' : this.activeColor,
@@ -1282,19 +1257,19 @@ export class SketchApp {
       const tip = this.rawStroke[this.rawStroke.length - 1];
       const liveP = tip.pointerType === 'pen' ? Math.max(0.15, tip.pressure) : 0.65;
       const nibR = Math.max(2, preset.size * 0.5 * (0.45 + liveP * 0.55));
-      targetCtx.save();
-      targetCtx.beginPath();
-      targetCtx.arc(tip.x, tip.y, nibR, 0, Math.PI * 2);
-      targetCtx.lineWidth = Math.max(1 / this.transform.scale, 1.1 / this.transform.scale);
-      targetCtx.strokeStyle = preset.isEraser ? 'rgba(239,68,68,0.75)' : 'rgba(255,255,255,0.65)';
-      targetCtx.stroke();
-      targetCtx.beginPath();
-      targetCtx.arc(tip.x, tip.y, nibR + 0.8 / this.transform.scale, 0, Math.PI * 2);
-      targetCtx.strokeStyle = 'rgba(15,23,42,0.45)';
-      targetCtx.stroke();
-      targetCtx.restore();
+      this.previewCtx.save();
+      this.previewCtx.beginPath();
+      this.previewCtx.arc(tip.x, tip.y, nibR, 0, Math.PI * 2);
+      this.previewCtx.lineWidth = Math.max(1 / this.transform.scale, 1.1 / this.transform.scale);
+      this.previewCtx.strokeStyle = preset.isEraser ? 'rgba(239,68,68,0.75)' : 'rgba(255,255,255,0.65)';
+      this.previewCtx.stroke();
+      this.previewCtx.beginPath();
+      this.previewCtx.arc(tip.x, tip.y, nibR + 0.8 / this.transform.scale, 0, Math.PI * 2);
+      this.previewCtx.strokeStyle = 'rgba(15,23,42,0.45)';
+      this.previewCtx.stroke();
+      this.previewCtx.restore();
     }
-    targetCtx.restore();
+    this.previewCtx.restore();
   }
 
   private updateCrosshair(clientX: number, clientY: number, visible: boolean): void {
