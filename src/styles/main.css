@@ -1359,3 +1359,23 @@ body.right-handed .pc-drag-card {
   font-size: 11px;
   padding: 0 4px;
 }
+
+.pc-svg-icon {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.quick-slice-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.gallery-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}

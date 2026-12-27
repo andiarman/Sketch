@@ -5,6 +5,7 @@ import { LayerManager, parseTileKey } from '../engine/layerManager';
 import { PointFilter2D } from '../engine/oneEuroFilter';
 import { computeStrokePoints } from '../engine/pressure';
 import { detectQuickShape } from '../engine/quickShape';
+import { pcSvg } from './icons';
 import {
   DEFAULT_PROJECT_ID,
   blobToImage,
@@ -1372,10 +1373,10 @@ export class SketchApp {
       .map(
         (l, idx) => `
       <div class="layer-row ${idx === this.layers.activeIndex ? 'active' : ''}" data-layer-idx="${idx}" style="${l.clippingMask ? 'margin-left:14px;' : ''}">
-        <button class="pc-pill-btn" data-vis="${idx}">${l.visible ? '👁' : '✕'}</button>
-        <button class="pc-pill-btn" data-alock="${idx}" title="Alpha Lock" style="${l.alphaLock ? 'background:var(--pc-accent);color:#fff' : ''}">🔒</button>
-        ${idx > 0 ? `<button class="pc-pill-btn" data-clip="${idx}" title="Clipping Mask" style="${l.clippingMask ? 'background:var(--pc-accent);color:#fff' : ''}">✂️</button>` : ''}
-        <button class="pc-pill-btn" data-ref="${idx}" title="Reference Layer (untuk Bucket Fill)" style="${l.isReference ? 'background:var(--pc-accent);color:#fff' : ''}">📌</button>
+        <button class="pc-pill-btn" data-vis="${idx}" title="Visibility">${pcSvg(l.visible ? 'eye' : 'eye-off', 15)}</button>
+        <button class="pc-pill-btn" data-alock="${idx}" title="Alpha Lock" style="${l.alphaLock ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('lock', 15)}</button>
+        ${idx > 0 ? `<button class="pc-pill-btn" data-clip="${idx}" title="Clipping Mask" style="${l.clippingMask ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('scissors', 15)}</button>` : ''}
+        <button class="pc-pill-btn" data-ref="${idx}" title="Reference Layer (untuk Bucket Fill)" style="${l.isReference ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('pin', 15)}</button>
         <span class="layer-name">${l.clippingMask ? '↳ ' : ''}${l.name}</span>
         <select data-blend="${idx}" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:5px;font-size:12px">
           ${allBlends
@@ -1392,11 +1393,11 @@ export class SketchApp {
       <div class="sheet-header">
         <h3 class="sheet-title">Layers (${this.layers.layers.length} / ∞)</h3>
         <div style="display:flex;gap:6px">
-          <button class="pc-round-btn" id="btn-dup-layer" title="Duplicate">⧉</button>
-          <button class="pc-round-btn" id="btn-merge-layer" title="Merge Down">⤵</button>
-          <button class="pc-round-btn" id="btn-add-layer" title="Add Layer">+</button>
-          <button class="pc-round-btn" id="btn-del-layer" style="color:var(--pc-danger)" title="Delete">🗑</button>
-          <button class="pc-round-btn" id="close-sheet">✓</button>
+          <button class="pc-round-btn" id="btn-dup-layer" title="Duplicate">${pcSvg('copy', 15)}</button>
+          <button class="pc-round-btn" id="btn-merge-layer" title="Merge Down">${pcSvg('merge', 15)}</button>
+          <button class="pc-round-btn" id="btn-add-layer" title="Add Layer">${pcSvg('plus', 15)}</button>
+          <button class="pc-round-btn" id="btn-del-layer" style="color:var(--pc-danger)" title="Delete">${pcSvg('trash', 15)}</button>
+          <button class="pc-round-btn" id="close-sheet" title="Done">${pcSvg('check', 15)}</button>
         </div>
       </div>
       <div class="pc-card-group">
@@ -1532,7 +1533,7 @@ export class SketchApp {
               <button class="pc-pill-btn" id="btn-flip-v">Flip V</button>
             </div>
           </div>
-          <div class="setting-row"><span>Time-Lapse Replay (${this.recordedStrokes.length} strokes)</span><button class="pc-action-btn" id="btn-timelapse">▶ Play</button></div>
+          <div class="setting-row"><span>Time-Lapse Replay (${this.recordedStrokes.length} strokes)</span><button class="pc-action-btn" id="btn-timelapse" style="display:inline-flex;align-items:center;gap:5px">${pcSvg('play', 14)} Play</button></div>
           <div class="setting-row"><span>Canvas Info</span><span style="color:var(--pc-title)">${this.layers.layers.length} layers • ${this.layers.getTotalTileCount()} tiles (512px)</span></div>
           <div class="setting-row"><span>Background Color</span><input type="color" id="bg-color-pick" value="${this.layers.backgroundColor}" style="width:44px;height:28px;border:none;background:none" /></div>
         </div>
@@ -1864,10 +1865,10 @@ export class SketchApp {
         const thumbUrl = item.thumbnailBlob ? URL.createObjectURL(item.thumbnailBlob) : '';
         const modeTag =
           item.canvasMode === 'animation'
-            ? `🎬 ${item.layers.length}f • ${item.fps || 8}fps`
+            ? `${pcSvg('film', 12)} ${item.layers.length}f • ${item.fps || 8}fps`
             : item.canvasMode === 'fixed' && item.canvasWidth && item.canvasHeight
-              ? `📐 ${item.canvasWidth}×${item.canvasHeight}`
-              : `∞ ${item.layers.length} layers`;
+              ? `${pcSvg('canvas', 12)} ${item.canvasWidth}×${item.canvasHeight}`
+              : `${pcSvg('infinity', 12)} ${item.layers.length} layers`;
         return `
           <div class="gallery-card" data-open-id="${item.id}">
             <div class="gallery-thumb">
@@ -1884,8 +1885,8 @@ export class SketchApp {
       <div class="gallery-header">
         <div class="gallery-wordmark">Sketch</div>
         <div style="display:flex;gap:8px;align-items:center">
-          <button class="pc-round-btn" id="gal-new" title="New Canvas">+</button>
-          <button class="pc-round-btn" id="gal-close" title="Back">✕</button>
+          <button class="pc-round-btn" id="gal-new" title="New Canvas">${pcSvg('plus', 16)}</button>
+          <button class="pc-round-btn" id="gal-close" title="Back">${pcSvg('close', 16)}</button>
         </div>
       </div>
       <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div id="gal-empty-state" style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px;cursor:pointer">Belum ada karya. Tekan <b>+</b> untuk menggambar, atau klik & tahan di sini untuk menerima canvas.</div>'}</div>
@@ -2038,22 +2039,22 @@ export class SketchApp {
             <div class="xfer-title">Kanvas Baru</div>
             <div class="xfer-sub">Pilih mode kanvas untuk karya ini</div>
           </div>
-          <button class="pc-round-btn" id="nc-close">✕</button>
+          <button class="pc-round-btn" id="nc-close">${pcSvg('close', 15)}</button>
         </div>
 
         <div class="nc-mode-grid">
           <button class="nc-mode-btn active" data-nc-mode="infinity">
-            <span class="nc-mode-icon">∞</span>
+            <span class="nc-mode-icon">${pcSvg('infinity', 22)}</span>
             <span class="nc-mode-name">Infinity</span>
             <span class="nc-mode-desc">Tak terbatas</span>
           </button>
           <button class="nc-mode-btn" data-nc-mode="fixed">
-            <span class="nc-mode-icon">📐</span>
+            <span class="nc-mode-icon">${pcSvg('canvas', 22)}</span>
             <span class="nc-mode-name">Ukuran Kanvas</span>
             <span class="nc-mode-desc">Preset / Custom</span>
           </button>
           <button class="nc-mode-btn" data-nc-mode="animation">
-            <span class="nc-mode-icon">🎬</span>
+            <span class="nc-mode-icon">${pcSvg('film', 22)}</span>
             <span class="nc-mode-name">Animasi</span>
             <span class="nc-mode-desc">Frame & Play</span>
           </button>
@@ -2088,7 +2089,7 @@ export class SketchApp {
         </div>
 
         <button class="pc-pill-btn xfer-primary-btn" id="nc-create" style="width:100%;justify-content:center;height:44px">
-          ✨ Buat Kanvas
+          ${pcSvg('plus', 16)} Buat Kanvas
         </button>
       </div>
     `;
@@ -2218,13 +2219,13 @@ export class SketchApp {
 
     bar.innerHTML = `
       <button class="anim-btn ${this.layers.isPlayingAnimation ? 'playing' : ''}" id="anim-play" title="Play / Pause Animasi">
-        ${this.layers.isPlayingAnimation ? '⏸' : '▶'}
+        ${pcSvg(this.layers.isPlayingAnimation ? 'pause' : 'play', 15)}
       </button>
       <span class="anim-counter" id="anim-frame-counter">${this.layers.activeIndex + 1}/${this.layers.layers.length}</span>
       <div class="anim-frames-strip">${framesHtml}</div>
-      <button class="anim-btn" id="anim-add-f" title="Tambah Frame Baru">+</button>
-      <button class="anim-btn" id="anim-dup-f" title="Duplikat Frame">⧉</button>
-      <button class="anim-btn ${this.layers.onionSkin ? 'playing' : ''}" id="anim-onion" title="Onion Skin">🧅</button>
+      <button class="anim-btn" id="anim-add-f" title="Tambah Frame Baru">${pcSvg('plus', 15)}</button>
+      <button class="anim-btn" id="anim-dup-f" title="Duplikat Frame">${pcSvg('copy', 15)}</button>
+      <button class="anim-btn ${this.layers.onionSkin ? 'playing' : ''}" id="anim-onion" title="Onion Skin">${pcSvg('onion', 15)}</button>
       <select class="anim-fps-sel" id="anim-fps-sel" title="FPS">
         ${[4, 8, 12, 24]
           .map((f) => `<option value="${f}" ${this.animationFps === f ? 'selected' : ''}>${f}fps</option>`)
@@ -2292,12 +2293,12 @@ export class SketchApp {
             <div class="xfer-title">${title}</div>
             <div class="xfer-sub">${layerCount} layers</div>
           </div>
-          <button class="pc-round-btn" id="art-act-close">✕</button>
+          <button class="pc-round-btn" id="art-act-close">${pcSvg('close', 15)}</button>
         </div>
         <div class="xfer-action-list">
-          <button class="pc-pill-btn xfer-action-btn" id="art-act-send">📤 Kirim</button>
-          <button class="pc-pill-btn xfer-action-btn" id="art-act-recv">📲 Terima</button>
-          <button class="pc-pill-btn xfer-action-btn xfer-danger-btn" id="art-act-del">🗑️ Delete</button>
+          <button class="pc-pill-btn xfer-action-btn" id="art-act-send">${pcSvg('send', 16)} Kirim</button>
+          <button class="pc-pill-btn xfer-action-btn" id="art-act-recv">${pcSvg('receive', 16)} Terima</button>
+          <button class="pc-pill-btn xfer-action-btn xfer-danger-btn" id="art-act-del">${pcSvg('trash', 16)} Delete</button>
         </div>
       </div>
     `;
@@ -2349,12 +2350,12 @@ export class SketchApp {
             <div class="xfer-title">Kirim Canvas ke Device Lain</div>
             <div class="xfer-sub">"${payload.title}" • ${payload.layers.length} layer (menyeluruh)</div>
           </div>
-          <button class="pc-round-btn" id="xfer-close">✕</button>
+          <button class="pc-round-btn" id="xfer-close">${pcSvg('close', 15)}</button>
         </div>
         <div class="xfer-code-box">
           <div class="xfer-code-label">KODE UNIK KONEKSI</div>
           <div class="xfer-code-value" id="xfer-code">------</div>
-          <button class="pc-pill-btn" id="xfer-copy" style="margin-top:8px">📋 Salin Kode</button>
+          <button class="pc-pill-btn" id="xfer-copy" style="margin-top:8px">${pcSvg('copy', 15)} Salin Kode</button>
         </div>
         <div class="xfer-progress-wrap">
           <div class="xfer-progress-bar"><div class="xfer-progress-fill" id="xfer-fill"></div></div>
@@ -2363,7 +2364,7 @@ export class SketchApp {
         <div class="xfer-footer-note">
           Hanya device yang memasukkan kode unik ini yang dapat terhubung dan menerima seluruh layer canvas.
         </div>
-        <button class="pc-pill-btn xfer-secondary-btn" id="xfer-pack-export">💾 Unduh Paket Offline (.sketchpack)</button>
+        <button class="pc-pill-btn xfer-secondary-btn" id="xfer-pack-export">${pcSvg('save', 15)} Unduh Paket Offline (.sketchpack)</button>
       </div>
     `;
     modal.classList.add('open');
@@ -2427,7 +2428,7 @@ export class SketchApp {
             <div class="xfer-title">Terima Canvas dari Device Lain</div>
             <div class="xfer-sub">Masukkan 6 karakter kode unik dari device pengirim</div>
           </div>
-          <button class="pc-round-btn" id="xfer-close">✕</button>
+          <button class="pc-round-btn" id="xfer-close">${pcSvg('close', 15)}</button>
         </div>
         <div class="xfer-input-row">
           <input type="text" id="xfer-input-code" maxlength="6" placeholder="KODE6" autocomplete="off" spellcheck="false" />
@@ -2438,7 +2439,7 @@ export class SketchApp {
           <div class="xfer-status" id="xfer-status">Siap menerima seluruh layer canvas ke penyimpanan device ini.</div>
         </div>
         <label class="pc-pill-btn xfer-secondary-btn" style="cursor:pointer;display:inline-flex;justify-content:center">
-          📂 Atau Muat File (.sketchpack)
+          ${pcSvg('folder', 15)} Atau Muat File (.sketchpack)
           <input type="file" id="xfer-pack-import" accept=".sketchpack" style="display:none" />
         </label>
       </div>
@@ -2510,17 +2511,17 @@ export class SketchApp {
 
   private openQuickMenu(): void {
     const actions = [
-      { label: '↩ Undo', fn: () => this.performUndo() },
-      { label: '↪ Redo', fn: () => this.performRedo() },
-      { label: '🎨 Adjust', fn: () => this.openSheet('adjust') },
-      { label: '🪣 Fill', fn: () => { this.setToolMode('fill'); this.showToast('Bucket Fill'); } },
-      { label: '🪞 Simetri', fn: () => {
+      { label: `${pcSvg('undo', 14)} Undo`, fn: () => this.performUndo() },
+      { label: `${pcSvg('redo', 14)} Redo`, fn: () => this.performRedo() },
+      { label: `${pcSvg('wand', 14)} Adjust`, fn: () => this.openSheet('adjust') },
+      { label: `${pcSvg('bucket', 14)} Fill`, fn: () => { this.setToolMode('fill'); this.showToast('Bucket Fill'); } },
+      { label: `${pcSvg('symmetry', 14)} Simetri`, fn: () => {
         const order: SymmetryMode[] = ['none', 'vertical', 'horizontal', 'quad'];
         this.symmetryMode = order[(order.indexOf(this.symmetryMode) + 1) % order.length];
         this.drawGuidesOverlay();
         this.showToast(`Symmetry: ${this.symmetryMode}`);
       }},
-      { label: '🧹 Clear', fn: () => {
+      { label: `${pcSvg('clear', 14)} Clear`, fn: () => {
         this.triggerClearWash();
         this.layers.clearActiveLayer();
         this.compositeAll();

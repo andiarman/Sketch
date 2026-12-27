@@ -1,0 +1,62 @@
+export type PcIconName =
+  | 'eye'
+  | 'eye-off'
+  | 'lock'
+  | 'scissors'
+  | 'pin'
+  | 'copy'
+  | 'merge'
+  | 'trash'
+  | 'plus'
+  | 'close'
+  | 'check'
+  | 'play'
+  | 'pause'
+  | 'onion'
+  | 'send'
+  | 'receive'
+  | 'save'
+  | 'folder'
+  | 'infinity'
+  | 'canvas'
+  | 'film'
+  | 'undo'
+  | 'redo'
+  | 'wand'
+  | 'bucket'
+  | 'symmetry'
+  | 'clear';
+
+const ICON_PATHS: Record<PcIconName, string> = {
+  eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.8" fill="currentColor" stroke="none"/>',
+  'eye-off': '<path d="M3 3l18 18"/><path d="M10.6 10.6a2.5 2.5 0 0 0 3.4 3.4"/><path d="M9.4 5.2A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a16.8 16.8 0 0 1-3.3 4.2"/><path d="M6.6 6.6C4 8.5 2 12 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.8"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  scissors: '<circle cx="6.5" cy="17.5" r="2.5"/><circle cx="6.5" cy="6.5" r="2.5"/><path d="M8.5 8.5 19 19"/><path d="M14.5 11.5 19 7"/><path d="M8.5 15.5 12 12"/>',
+  pin: '<path d="M15 4.5l4.5 4.5-3 3-1.5 4.5-4.5-4.5L6 16.5l-1.5-1.5 4.5-4.5-4.5-4.5L9 4.5l3-1.5 3 1.5Z"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  merge: '<path d="M12 4v12"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/>',
+  trash: '<path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/>',
+  plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  close: '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
+  check: '<path d="M5 13l4 4L19 7"/>',
+  play: '<polygon points="7,5 19,12 7,19" fill="currentColor" stroke="none"/>',
+  pause: '<rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/>',
+  onion: '<circle cx="9.5" cy="12" r="5.5" opacity="0.5"/><circle cx="14.5" cy="12" r="5.5"/>',
+  send: '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/>',
+  receive: '<path d="M12 4v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/>',
+  save: '<path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M8 4v5h7V4"/><rect x="8" y="14" width="8" height="7"/>',
+  folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z"/>',
+  infinity: '<path d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8z"/>',
+  canvas: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16"/><path d="M9 4v16"/>',
+  film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14"/><path d="M17 5v14"/><path d="M3 10h4"/><path d="M3 14h4"/><path d="M17 10h4"/><path d="M17 14h4"/>',
+  undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+  wand: '<path d="M15 4l5 5-11 11-5-5 11-11Z"/><path d="M13 6l5 5"/>',
+  bucket: '<path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M21 17a2 2 0 1 1-4 0c0-1.1 2-3.5 2-3.5s2 2.4 2 3.5Z" fill="currentColor" stroke="none"/>',
+  symmetry: '<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M8 7l-4 5 4 5V7Z" fill="currentColor" stroke="none"/><path d="M16 7l4 5-4 5V7Z" fill="currentColor" stroke="none"/>',
+  clear: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>'
+};
+
+export function pcSvg(name: PcIconName, size = 16): string {
+  return `<svg class="pc-svg-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
+}
