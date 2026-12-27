@@ -499,7 +499,7 @@ export class SketchApp {
     this.getEl('btn-adjust').addEventListener('click', () => this.openSheet('adjust'));
     this.getEl('btn-selection').addEventListener('click', () => {
       this.setToolMode('select');
-      this.showToast('Tarik kotak di kanvas untuk Selection');
+      this.showToast('Drag a box on canvas to Select');
     });
     this.getEl('btn-transform').addEventListener('click', () => {
       if (this.selectionRect) {
@@ -1606,7 +1606,7 @@ export class SketchApp {
             </div>
           </div>
           <div class="setting-row">
-            <span>Ambil Palet dari Foto</span>
+            <span>Extract Palette from Photo</span>
             <input type="file" id="photo-palette-input" accept="image/*" style="max-width:170px;font-size:11px" />
           </div>
           <div class="setting-row">
@@ -1938,7 +1938,7 @@ export class SketchApp {
       this.getEl('btn-save-harmony').addEventListener('click', () => {
         const harm = getColorHarmonies(this.activeColor, this.harmonyMode);
         this.paletteColors = Array.from(new Set([...harm, ...this.paletteColors])).slice(0, 24);
-        this.showToast('Harmoni ditambahkan ke palet');
+        this.showToast('Harmony added to palette');
       });
     } else {
       const searchEl = this.getEl('world-color-search') as HTMLInputElement;
@@ -2023,7 +2023,7 @@ export class SketchApp {
         <button class="pc-pill-btn" data-vis="${idx}" title="Visibility">${pcSvg(l.visible ? 'eye' : 'eye-off', 15)}</button>
         <button class="pc-pill-btn" data-alock="${idx}" title="Alpha Lock" style="${l.alphaLock ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('lock', 15)}</button>
         ${idx > 0 ? `<button class="pc-pill-btn" data-clip="${idx}" title="Clipping Mask" style="${l.clippingMask ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('scissors', 15)}</button>` : ''}
-        <button class="pc-pill-btn" data-ref="${idx}" title="Reference Layer (untuk Bucket Fill)" style="${l.isReference ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('pin', 15)}</button>
+        <button class="pc-pill-btn" data-ref="${idx}" title="Reference Layer (for Bucket Fill)" style="${l.isReference ? 'background:var(--pc-accent);color:#fff' : ''}">${pcSvg('pin', 15)}</button>
         <span class="layer-name">${l.clippingMask ? '↳ ' : ''}${l.name}${ownerBadge}</span>
         <select data-blend="${idx}" style="background:var(--pc-field);color:var(--pc-title);border:none;border-radius:8px;padding:5px;font-size:12px">
           ${allBlends
@@ -2086,7 +2086,7 @@ export class SketchApp {
         this.renderLayersSheet();
         this.showToast('Merged down');
       } else {
-        this.showToast('Tidak ada layer di bawahnya');
+        this.showToast('No layer below');
       }
     });
     this.getEl('btn-add-layer').addEventListener('click', () => {
@@ -2194,7 +2194,7 @@ export class SketchApp {
       bodyHtml = `
         <div class="pc-card-group">
           <div class="setting-row"><span>Insert a Photo to Active Layer</span><input type="file" id="act-insert-photo" accept="image/*" style="max-width:170px;font-size:11px" /></div>
-          <div class="setting-row"><span>Add Text (Teks ke Kanvas)</span><button class="pc-action-btn" id="act-add-text">Add Text</button></div>
+          <div class="setting-row"><span>Add Text</span><button class="pc-action-btn" id="act-add-text">Add Text</button></div>
           <div class="setting-row"><span>Bucket Fill Mode</span><button class="pc-action-btn" id="act-fill">Enable</button></div>
           <div class="setting-row"><span>Clear Active Layer</span><button class="pc-pill-btn" id="act-clear" style="color:var(--pc-danger)">Clear</button></div>
         </div>
@@ -2341,7 +2341,7 @@ export class SketchApp {
         this.updateTopBarState();
         this.scheduleAutoSave();
         this.closeSheet();
-        this.showToast('Foto ditambahkan ke layer');
+        this.showToast('Photo added to layer');
       });
       this.getEl('act-add-text').addEventListener('click', () => {
         const text = window.prompt('Enter text for canvas:');
@@ -2367,7 +2367,7 @@ export class SketchApp {
       this.getEl('act-fill').addEventListener('click', () => {
         this.setToolMode('fill');
         this.closeSheet();
-        this.showToast('Ketuk kanvas untuk Bucket Fill');
+        this.showToast('Tap canvas for Bucket Fill');
       });
       this.getEl('act-clear').addEventListener('click', () => {
         this.triggerClearWash();
@@ -2446,7 +2446,7 @@ export class SketchApp {
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
           await navigator.share({ files: [file], title: this.currentProjectTitle });
         } else {
-          this.showToast('Web Share tidak didukung di browser ini');
+          this.showToast('Web Share is not supported in this browser');
         }
       });
     } else if (this.actionsTab === 'prefs') {
@@ -2828,34 +2828,34 @@ export class SketchApp {
           </button>
           <button class="nc-mode-btn" data-nc-mode="fixed">
             <span class="nc-mode-icon">${pcSvg('canvas', 22)}</span>
-            <span class="nc-mode-name">Ukuran Kanvas</span>
+            <span class="nc-mode-name">Canvas Size</span>
             <span class="nc-mode-desc">Preset / Custom</span>
           </button>
           <button class="nc-mode-btn" data-nc-mode="animation">
             <span class="nc-mode-icon">${pcSvg('film', 22)}</span>
-            <span class="nc-mode-name">Animasi</span>
+            <span class="nc-mode-name">Animation</span>
             <span class="nc-mode-desc">Frame & Play</span>
           </button>
           <button class="nc-mode-btn" data-nc-mode="sketch3d">
             <span class="nc-mode-icon">${pcSvg('cube', 22)}</span>
             <span class="nc-mode-name">Sketch 3D</span>
-            <span class="nc-mode-desc">Ruang 3D (Spetchpad)</span>
+            <span class="nc-mode-desc">3D Space</span>
           </button>
         </div>
 
         <div id="nc-size-section" style="display:none;flex-direction:column;gap:8px">
-          <label class="nc-label">Preset Ukuran Kanvas</label>
+          <label class="nc-label">Preset Canvas Size</label>
           <select id="nc-preset" class="nc-select">
             ${presets.map((p) => `<option value="${p.id}">${p.label}</option>`).join('')}
-            <option value="custom">Custom (Atur Sendiri)</option>
+            <option value="custom">Custom Size</option>
           </select>
           <div class="nc-dim-row">
             <div>
-              <label class="nc-label">Lebar (px)</label>
+              <label class="nc-label">Width (px)</label>
               <input type="number" id="nc-w" min="128" max="8192" value="${this.logicalW}" class="nc-input" />
             </div>
             <div>
-              <label class="nc-label">Tinggi (px)</label>
+              <label class="nc-label">Height (px)</label>
               <input type="number" id="nc-h" min="128" max="8192" value="${this.logicalH}" class="nc-input" />
             </div>
           </div>
@@ -2887,7 +2887,7 @@ export class SketchApp {
               <input type="text" id="nc-collab-owner" value="${getDeviceLabel()}" placeholder="Enter your name..." class="nc-input" />
             </div>
             <div>
-              <label class="nc-label">Kunci Password (opsional, kosongkan jika bebas)</label>
+              <label class="nc-label">Password Lock (optional, leave blank if open)</label>
               <input type="password" id="nc-collab-pw" placeholder="Enter room password..." class="nc-input" />
             </div>
             <div class="nc-dim-row">
@@ -3230,7 +3230,7 @@ export class SketchApp {
           <input type="range" id="as-fps" min="2" max="24" step="1" value="${this.animationFps}" />
         </div>
         <div class="setting-row">
-          <span>Onion Skin (Merah=Lalu, Hijau=Depan)</span>
+          <span>Onion Skin (Red=Prev, Green=Next)</span>
           <input type="checkbox" id="as-onion" ${this.layers.onionSkin ? 'checked' : ''} />
         </div>
         <div class="setting-row">
@@ -3499,7 +3499,7 @@ export class SketchApp {
         await navigator.clipboard.writeText(session.code);
         this.showToast(`Code ${session.code} copied`);
       } catch {
-        this.showToast(`Kode: ${session.code}`);
+        this.showToast(`Code: ${session.code}`);
       }
     });
     document.getElementById('xfer-pack-export')?.addEventListener('click', async () => {
@@ -3868,7 +3868,7 @@ export class SketchApp {
           ${RULER_LIST.map((r) => `<option value="${r.kind}" ${this.rulerState.kind === r.kind ? 'selected' : ''}>${r.shortLabel}</option>`).join('')}
         </select>
         <button class="ruler-hud-btn ${this.rulerState.snapEnabled ? 'active' : ''}" id="hud-ruler-snap" title="Snap Magnetik">${pcSvg('magnet', 13)} Snap</button>
-        <button class="ruler-hud-btn" id="hud-ruler-rot0" title="Reset Sudut 0°">${deg}°</button>
+        <button class="ruler-hud-btn" id="hud-ruler-rot0" title="Reset Angle 0°">${deg}°</button>
         <button class="ruler-hud-btn" id="hud-ruler-rot45" title="Rotate +45°">+45°</button>
         <button class="ruler-hud-btn" id="hud-ruler-close" title="Close Ruler">${pcSvg('close', 13)}</button>
       </div>
@@ -4634,7 +4634,7 @@ export class SketchApp {
         </div>
         <div id="jc-pw-wrap" style="display:${needPwHint ? 'block' : 'none'}">
           <label class="nc-label">Password Ruang (Locked)</label>
-          <input type="password" id="jc-pw" placeholder="Masukkan password..." class="nc-input" />
+          <input type="password" id="jc-pw" placeholder="Enter password..." class="nc-input" />
         </div>
         <div id="jc-status" style="font-size:12px;color:var(--pc-secondary-text)"></div>
         <button class="pc-pill-btn xfer-primary-btn" id="jc-connect" style="width:100%;justify-content:center;height:44px">
@@ -4769,7 +4769,7 @@ export class SketchApp {
         await navigator.clipboard.writeText(this.collabMeta!.roomCode);
         this.showToast(`Code ${this.collabMeta!.roomCode} copied`);
       } catch {
-        this.showToast(`Kode ruang: ${this.collabMeta!.roomCode}`);
+        this.showToast(`Room code: ${this.collabMeta!.roomCode}`);
       }
     });
     document.getElementById('btn-req-quota')?.addEventListener('click', () => {
@@ -4786,7 +4786,7 @@ export class SketchApp {
         this.pendingQuotaRequests.splice(idx, 1);
         this.updateCollabHud();
         this.openCollabManageModal();
-        this.showToast(`Izin ${val} layer diberikan ke ${req.guestName}`);
+        this.showToast(`Granted ${val} layers to ${req.guestName}`);
       });
     });
     this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-deny-req]').forEach((btn) => {
