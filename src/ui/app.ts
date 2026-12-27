@@ -773,7 +773,7 @@ export class SketchApp {
         const now = performance.now();
         if (now - this.lastCursorSentAt > 55) {
           this.lastCursorSentAt = now;
-          const cPos = this.clientToCanvas(e.clientX, e.clientY);
+          const cPos = this.clientToCanvas(e.clientX, e.clientY, e.pointerType);
           this.collabSession.sendEvent({
             type: 'cursor',
             x: cPos.x,
@@ -3776,23 +3776,40 @@ export class SketchApp {
         }
         const sx = cur.x * this.transform.scale + this.transform.tx;
         const sy = cur.y * this.transform.scale + this.transform.ty;
+        const col = cur.color || '#0076fd';
+
+        // Crisp Figma-style vector arrow pointing exactly at (sx, sy)
         ctx.beginPath();
-        ctx.arc(sx, sy, 5, 0, Math.PI * 2);
-        ctx.fillStyle = cur.color || '#0076fd';
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + 4, sy + 14);
+        ctx.lineTo(sx + 7.5, sy + 10);
+        ctx.lineTo(sx + 13, sy + 9);
+        ctx.closePath();
+        ctx.fillStyle = col;
         ctx.fill();
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.6;
         ctx.strokeStyle = '#ffffff';
         ctx.stroke();
 
-        ctx.font = '600 11px Inter, system-ui, sans-serif';
-        const tw = ctx.measureText(cur.name).width;
-        ctx.fillStyle = cur.color || '#0076fd';
-        ctx.beginPath();
-        ctx.roundRect(sx + 8, sy + 6, tw + 12, 20, 999);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
+        // Crisp non-squished name pill (fixed radius 7, never 999 oval)
+        ctx.font = '600 12px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(cur.name, sx + 14, sy + 16);
+        const label = cur.name || 'Kolaborator';
+        const tw = ctx.measureText(label).width;
+        const pillW = Math.max(28, tw + 14);
+        const pillH = 22;
+        const px = sx + 12;
+        const py = sy + 13;
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.roundRect(px, py, pillW, pillH, 7);
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(label, px + 7, py + pillH * 0.5 + 0.5);
       }
       ctx.restore();
     }
@@ -4026,6 +4043,20 @@ export class SketchApp {
   }
 
   private bindLifecycleEvents(): void {
+    const syncViewportSize = () => {
+      const w = Math.max(320, this.viewportEl?.clientWidth || window.innerWidth);
+      const h = Math.max(320, this.viewportEl?.clientHeight || window.innerHeight);
+      if (Math.abs(w - this.logicalW) < 2 && Math.abs(h - this.logicalH) < 2) return;
+      this.logicalW = w;
+      this.logicalH = h;
+      this.setupCanvases();
+      this.compositeAll();
+      this.drawGuidesOverlay();
+    };
+    window.addEventListener('resize', syncViewportSize);
+    if (typeof ResizeObserver !== 'undefined' && this.viewportEl) {
+      new ResizeObserver(syncViewportSize).observe(this.viewportEl);
+    }
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden' && this.hasUnsavedChanges) {
         void this.persistNow();

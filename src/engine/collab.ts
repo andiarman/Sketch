@@ -3,8 +3,23 @@ import { getDeviceLabel, getOrCreateDeviceId } from './storage';
 import type { BrushId, CanvasMode, RawInputPoint } from './types';
 
 const ROOM_PEER_PREFIX = 'andiarman-sketch-room-';
+const NTFY_ROOM_PREFIX = 'https://ntfy.sh/andiarman-sketch-room-';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const MAX_SAFE_COLLABORATORS = 8;
+
+const PEER_CONFIG = {
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      {
+        urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turns:openrelay.metered.ca:443'],
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
+      }
+    ]
+  }
+};
 
 export interface OpenRoomListing {
   roomCode: string;
@@ -136,6 +151,15 @@ export class CollabSession {
   private peer: Peer | null = null;
   private hostConn: DataConnection | null = null;
   private guests = new Map<string, ConnectedGuest>();
+  private sseGuests = new Map<string, { id: string; name: string; layerQuota: number; layersUsed: number }>();
+  private roomEs: EventSource | null = null;
+  private sseFallbackTimer: number | null = null;
+  private sseRelayActive = false;
+  private welcomeReceived = false;
+  private seenMsgIds = new Set<string>();
+  private msgSeq = 0;
+  private lastSseCursorAt = 0;
+  private hostMaxLayersPerGuest = 2;
   private callbacks: CollabCallbacks;
   private snapshotProvider: (() => Promise<CollabSnapshot>) | null = null;
   private destroyed = false;
@@ -144,9 +168,64 @@ export class CollabSession {
     this.callbacks = callbacks;
   }
 
+  private nextMsgId(): string {
+    this.msgSeq += 1;
+    return `${this.myId}-${this.msgSeq}-${Math.random().toString(36).slice(2, 6)}`;
+  }
+
+  private markSeen(id?: string): boolean {
+    if (!id) return true;
+    if (this.seenMsgIds.has(id)) return false;
+    this.seenMsgIds.add(id);
+    if (this.seenMsgIds.size > 400) {
+      const first = this.seenMsgIds.values().next().value;
+      if (first) this.seenMsgIds.delete(first);
+    }
+    return true;
+  }
+
+  private postRoomSse(payload: Record<string, unknown>): void {
+    if (this.destroyed || !this.roomCode) return;
+    const json = JSON.stringify(payload);
+    if (json.length > 3600) return;
+    void fetch(`${NTFY_ROOM_PREFIX}${this.roomCode}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      body: json
+    }).catch(() => {});
+  }
+
+  private openRoomSse(onMessage: (msg: Record<string, any>) => void): void {
+    try {
+      this.roomEs?.close();
+    } catch {}
+    try {
+      const es = new EventSource(`${NTFY_ROOM_PREFIX}${this.roomCode}/sse?since=10s`);
+      this.roomEs = es;
+      es.onmessage = (ev) => {
+        if (this.destroyed) return;
+        try {
+          const outer = JSON.parse(ev.data);
+          const bodyStr = typeof outer.message === 'string' ? outer.message : ev.data;
+          const msg = JSON.parse(bodyStr) as Record<string, any>;
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.fromId === this.myId) return;
+          if (!this.markSeen(msg.msgId)) return;
+          onMessage(msg);
+        } catch {}
+      };
+    } catch {}
+  }
+
   public getPeerCount(): number {
-    if (this.role === 'host') return 1 + Array.from(this.guests.values()).filter((g) => g.authenticated).length;
-    return this.hostConn?.open ? 2 : 1;
+    if (this.role === 'host') {
+      return (
+        1 +
+        Array.from(this.guests.values()).filter((g) => g.authenticated).length +
+        this.sseGuests.size
+      );
+    }
+    return this.hostConn?.open || this.welcomeReceived ? 2 : 1;
   }
 
   public getPeersList(): CollabPeerInfo[] {
@@ -162,6 +241,15 @@ export class CollabSession {
     if (this.role === 'host') {
       for (const g of this.guests.values()) {
         if (!g.authenticated) continue;
+        list.push({
+          id: g.id,
+          name: g.name,
+          role: 'guest',
+          layerQuota: g.layerQuota,
+          layersUsed: g.layersUsed
+        });
+      }
+      for (const g of this.sseGuests.values()) {
         list.push({
           id: g.id,
           name: g.name,
@@ -189,11 +277,56 @@ export class CollabSession {
     this.roomCode = roomCode.toUpperCase();
     this.passwordHash = opts.passwordHash;
     this.myLayerQuota = 999;
+    this.hostMaxLayersPerGuest = opts.maxLayersPerGuest;
     this.maxCollaborators = Math.max(2, Math.min(MAX_SAFE_COLLABORATORS, opts.maxCollaborators));
     this.snapshotProvider = opts.getSnapshot;
 
-    const peer = new Peer(`${ROOM_PEER_PREFIX}${this.roomCode}`);
+    const peer = new Peer(`${ROOM_PEER_PREFIX}${this.roomCode}`, PEER_CONFIG);
     this.peer = peer;
+
+    this.openRoomSse(async (msg) => {
+      if (msg.type === 'sse-join' && msg.fromId) {
+        const gId = String(msg.fromId);
+        if (this.passwordHash && msg.passwordHash !== this.passwordHash) {
+          this.postRoomSse({
+            type: msg.passwordHash ? 'sse-auth-fail' : 'sse-need-auth',
+            targetId: gId,
+            fromId: this.myId,
+            msgId: this.nextMsgId()
+          });
+          return;
+        }
+        this.sseRelayActive = true;
+        this.sseGuests.set(gId, {
+          id: gId,
+          name: String(msg.name || 'Kolaborator').slice(0, 28),
+          layerQuota: this.hostMaxLayersPerGuest,
+          layersUsed: 0
+        });
+        const snap = this.snapshotProvider ? await this.snapshotProvider() : null;
+        if (snap) {
+          const lightSnap: CollabSnapshot = {
+            ...snap,
+            layers: snap.layers.map((l) => ({ ...l, dataUrl: undefined }))
+          };
+          this.postRoomSse({
+            type: 'sse-welcome',
+            targetId: gId,
+            fromId: this.myId,
+            msgId: this.nextMsgId(),
+            myQuota: this.hostMaxLayersPerGuest,
+            peers: this.getPeersList(),
+            snapshot: lightSnap
+          });
+        }
+        this.broadcastPeers();
+        return;
+      }
+      if (msg.fromId && this.sseGuests.has(String(msg.fromId))) {
+        this.relayFrom(String(msg.fromId), msg);
+        this.dispatchRemoteEvent(String(msg.fromId), msg);
+      }
+    });
 
     peer.on('open', () => {
       if (this.destroyed) return;
@@ -340,8 +473,62 @@ export class CollabSession {
     this.role = 'guest';
     this.roomCode = roomCode.toUpperCase();
 
-    const peer = new Peer();
+    const peer = new Peer(PEER_CONFIG);
     this.peer = peer;
+    this.welcomeReceived = false;
+
+    const trySseFallbackJoin = async (pwHash = '') => {
+      if (this.destroyed || this.welcomeReceived) return;
+      this.sseRelayActive = true;
+      this.postRoomSse({
+        type: 'sse-join',
+        fromId: this.myId,
+        name: this.myName,
+        passwordHash: pwHash,
+        msgId: this.nextMsgId()
+      });
+    };
+
+    this.openRoomSse(async (msg) => {
+      if (msg.targetId && msg.targetId !== this.myId) return;
+      if (msg.type === 'sse-need-auth') {
+        const pw = await askPassword();
+        if (pw === null) {
+          this.callbacks.onError?.('Dibatalkan (password diperlukan).');
+          this.destroy();
+          return;
+        }
+        const passwordHash = await hashRoomPassword(pw);
+        void trySseFallbackJoin(passwordHash);
+        return;
+      }
+      if (msg.type === 'sse-auth-fail') {
+        this.callbacks.onError?.('Password salah!');
+        this.destroy();
+        return;
+      }
+      if (msg.type === 'sse-welcome' && !this.welcomeReceived) {
+        this.welcomeReceived = true;
+        this.sseRelayActive = true;
+        this.myLayerQuota = Number(msg.myQuota) || 2;
+        this.callbacks.onWelcome?.(msg.snapshot as CollabSnapshot, this.myLayerQuota, msg.peers || []);
+        this.callbacks.onPeersChanged?.(msg.peers || []);
+        this.callbacks.onStatus?.(`Terhubung (Cross-Device) ke ${this.roomCode}`);
+        return;
+      }
+      if (msg.type === 'peers') {
+        this.callbacks.onPeersChanged?.(msg.peers || []);
+        return;
+      }
+      this.dispatchRemoteEvent(String(msg.fromId || 'host'), msg);
+    });
+
+    this.sseFallbackTimer = window.setTimeout(() => {
+      if (!this.destroyed && !this.welcomeReceived && !this.hostConn?.open) {
+        this.callbacks.onStatus?.(`Menghubungkan lintas jaringan ke ${this.roomCode}...`);
+        void trySseFallbackJoin('');
+      }
+    }, 2400);
 
     peer.on('open', () => {
       if (this.destroyed) return;
@@ -379,6 +566,7 @@ export class CollabSession {
           return;
         }
         if (msg.type === 'welcome') {
+          this.welcomeReceived = true;
           this.myLayerQuota = Number(msg.myQuota) || 2;
           this.callbacks.onWelcome?.(msg.snapshot as CollabSnapshot, this.myLayerQuota, msg.peers || []);
           this.callbacks.onPeersChanged?.(msg.peers || []);
@@ -402,12 +590,16 @@ export class CollabSession {
         if (!this.destroyed) this.callbacks.onStatus?.('Koneksi ke pembuat artboard terputus');
       });
       conn.on('error', () => {
-        if (!this.destroyed) this.callbacks.onError?.('Gagal terhubung ke ruang kolaborasi.');
+        if (!this.destroyed && !this.welcomeReceived) {
+          void trySseFallbackJoin('');
+        }
       });
     });
 
     peer.on('error', () => {
-      if (!this.destroyed) this.callbacks.onError?.('Ruang tidak ditemukan atau pembuat sedang offline.');
+      if (!this.destroyed && !this.welcomeReceived) {
+        void trySseFallbackJoin('');
+      }
     });
   }
 
@@ -432,15 +624,32 @@ export class CollabSession {
   }
 
   public sendEvent(msg: Record<string, any>): void {
-    const packet = { ...msg, fromId: this.myId };
+    const msgId = this.nextMsgId();
+    const packet = { ...msg, fromId: this.myId, msgId };
+    this.markSeen(msgId);
     if (this.role === 'host') {
       for (const g of this.guests.values()) {
         if (g.authenticated && g.conn.open) {
           g.conn.send(packet);
         }
       }
+      if (this.sseRelayActive || this.sseGuests.size > 0) {
+        if (msg.type === 'cursor') {
+          const now = Date.now();
+          if (now - this.lastSseCursorAt < 180) return;
+          this.lastSseCursorAt = now;
+        }
+        this.postRoomSse(packet);
+      }
     } else if (this.hostConn && this.hostConn.open) {
       this.hostConn.send(packet);
+    } else if (this.sseRelayActive || this.welcomeReceived) {
+      if (msg.type === 'cursor') {
+        const now = Date.now();
+        if (now - this.lastSseCursorAt < 180) return;
+        this.lastSseCursorAt = now;
+      }
+      this.postRoomSse(packet);
     }
   }
 
@@ -451,6 +660,16 @@ export class CollabSession {
 
   public destroy(): void {
     this.destroyed = true;
+    if (this.sseFallbackTimer !== null) {
+      clearTimeout(this.sseFallbackTimer);
+      this.sseFallbackTimer = null;
+    }
+    try { this.roomEs?.close(); } catch {}
+    this.roomEs = null;
+    this.sseGuests.clear();
+    this.sseRelayActive = false;
+    this.welcomeReceived = false;
+    this.seenMsgIds.clear();
     for (const g of this.guests.values()) {
       try { g.conn.close(); } catch {}
     }
