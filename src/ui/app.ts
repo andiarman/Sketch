@@ -1,6 +1,15 @@
 import iro from '@jaames/iro';
 import { buildSwatchesZip, parseColors, slugifyFilename } from 'procreate-swatches-js';
 import { extractPaletteFromImageFile, type AdjustmentParams } from '../engine/adjustments';
+import {
+  WORLD_COLORS,
+  findNearestWorldColor,
+  getColorHarmonies,
+  getOklchToneRamp,
+  hexToOklch,
+  oklchToHex,
+  type HarmonyKind
+} from '../engine/colorScience';
 import { LayerManager, parseTileKey } from '../engine/layerManager';
 import { PointFilter2D } from '../engine/oneEuroFilter';
 import { computeStrokePoints } from '../engine/pressure';
@@ -1271,87 +1280,315 @@ export class SketchApp {
     });
   }
 
+  private colorTab: 'wheel' | 'oklch' | 'harmony' | 'world' = 'wheel';
+  private harmonyMode: HarmonyKind = 'triadic';
+  private worldColorGroup = 'Semua';
+  private worldColorQuery = '';
+  private recentColors: string[] = ['#111827', '#e32636', '#120a8f', '#f8b500', '#40826d'];
+
   private renderColorsSheet(): void {
-    const swatches = this.paletteColors
+    const nearest = findNearestWorldColor(this.activeColor);
+    const oklch = hexToOklch(this.activeColor);
+    const toneRamp = getOklchToneRamp(this.activeColor);
+
+    const recentHtml = this.recentColors
       .map(
         (hex) =>
-          `<button class="swatch-btn ${hex.toLowerCase() === this.activeColor.toLowerCase() ? 'active' : ''}" data-hex="${hex}" style="background:${hex}"></button>`
+          `<button class="swatch-btn ${hex.toLowerCase() === this.activeColor.toLowerCase() ? 'active' : ''}" data-hex="${hex}" style="background:${hex}" title="${hex}"></button>`
       )
       .join('');
+
+    const toneHtml = toneRamp
+      .map(
+        (hex) =>
+          `<button class="clr-tone-step" data-hex="${hex}" style="background:${hex}" title="${hex}"></button>`
+      )
+      .join('');
+
+    let tabBody = '';
+    if (this.colorTab === 'wheel') {
+      const swatches = this.paletteColors
+        .map(
+          (hex) =>
+            `<button class="swatch-btn ${hex.toLowerCase() === this.activeColor.toLowerCase() ? 'active' : ''}" data-hex="${hex}" style="background:${hex}"></button>`
+        )
+        .join('');
+      tabBody = `
+        <div style="display:flex;justify-content:center;margin-bottom:10px">
+          <div id="iro-wheel"></div>
+        </div>
+        <div class="clr-tone-bar" title="Value Ramp OKLCH (Shadow → Highlight)">${toneHtml}</div>
+        <div class="swatch-grid" style="margin-top:10px">${swatches}</div>
+        <div class="pc-card-group">
+          <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
+            <span>Paste Coolors URL / HEX:</span>
+            <div style="display:flex;gap:6px">
+              <input type="text" id="coolors-input" placeholder="https://coolors.co/... atau #0076fd" style="flex:1;padding:8px;border-radius:10px;border:none;background:var(--pc-field);color:var(--pc-title);font-size:12px" />
+              <button class="pc-action-btn" id="btn-parse-colors">Muat</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <span>Ambil Palet dari Foto</span>
+            <input type="file" id="photo-palette-input" accept="image/*" style="max-width:170px;font-size:11px" />
+          </div>
+          <div class="setting-row">
+            <span>Ekspor Palet (.swatches)</span>
+            <button class="pc-pill-btn" id="btn-export-swatches">Ekspor</button>
+          </div>
+        </div>
+      `;
+    } else if (this.colorTab === 'oklch') {
+      const lPct = Math.round(oklch.l * 100);
+      const cVal = oklch.c.toFixed(2);
+      const hDeg = Math.round(oklch.h);
+      const warmHex = oklchToHex(oklch.l, Math.max(0.06, oklch.c), (oklch.h - 18 + 360) % 360);
+      const coolHex = oklchToHex(oklch.l, Math.max(0.06, oklch.c), (oklch.h + 18) % 360);
+      tabBody = `
+        <div class="pc-card-group">
+          <div class="setting-row">
+            <span>Lightness (<b id="ok-l-val">${lPct}%</b>)</span>
+            <input type="range" id="ok-l" min="5" max="98" step="1" value="${lPct}" />
+          </div>
+          <div class="setting-row">
+            <span>Chroma (<b id="ok-c-val">${cVal}</b>)</span>
+            <input type="range" id="ok-c" min="0" max="0.34" step="0.01" value="${oklch.c.toFixed(2)}" />
+          </div>
+          <div class="setting-row">
+            <span>Hue (<b id="ok-h-val">${hDeg}°</b>)</span>
+            <input type="range" id="ok-h" min="0" max="360" step="1" value="${hDeg}" />
+          </div>
+        </div>
+        <div class="clr-section-label">Value Ramp OKLCH (Shadow → Highlight)</div>
+        <div class="clr-tone-bar">${toneHtml}</div>
+        <div class="clr-section-label" style="margin-top:10px">Pergeseran Suhu Warna</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <button class="pc-pill-btn" data-hex="${warmHex}" style="justify-content:center;gap:8px">
+            <span class="clr-mini-dot" style="background:${warmHex}"></span> Lebih Hangat
+          </button>
+          <button class="pc-pill-btn" data-hex="${coolHex}" style="justify-content:center;gap:8px">
+            <span class="clr-mini-dot" style="background:${coolHex}"></span> Lebih Dingin
+          </button>
+        </div>
+      `;
+    } else if (this.colorTab === 'harmony') {
+      const harmonies = getColorHarmonies(this.activeColor, this.harmonyMode);
+      const modes: { id: HarmonyKind; label: string }[] = [
+        { id: 'complementary', label: 'Komplementer' },
+        { id: 'analogous', label: 'Analog' },
+        { id: 'triadic', label: 'Triadik' },
+        { id: 'split', label: 'Split' },
+        { id: 'tetradic', label: 'Tetradik' }
+      ];
+      tabBody = `
+        <div class="pc-tabs" style="margin-bottom:10px">
+          ${modes
+            .map(
+              (m) =>
+                `<button class="pc-tab-btn ${this.harmonyMode === m.id ? 'active' : ''}" data-hmode="${m.id}">${m.label}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="clr-harmony-grid">
+          ${harmonies
+            .map(
+              (hex) => `
+            <button class="clr-harmony-card" data-hex="${hex}">
+              <span class="clr-harmony-swatch" style="background:${hex}"></span>
+              <span class="clr-harmony-hex">${hex.toUpperCase()}</span>
+            </button>`
+            )
+            .join('')}
+        </div>
+        <button class="pc-pill-btn xfer-primary-btn" id="btn-save-harmony" style="width:100%;justify-content:center;margin-top:10px">
+          Simpan Harmoni ke Palet Utama
+        </button>
+      `;
+    } else {
+      const groups = ['Semua', 'Pigmen Klasik', 'Jepang', 'Nusantara', 'Permata & Alam'];
+      const q = this.worldColorQuery.trim().toLowerCase();
+      const filtered = WORLD_COLORS.filter((w) => {
+        const gOk = this.worldColorGroup === 'Semua' || w.group === this.worldColorGroup;
+        const qOk = !q || w.name.toLowerCase().includes(q) || w.group.toLowerCase().includes(q);
+        return gOk && qOk;
+      });
+      tabBody = `
+        <input type="text" id="world-color-search" value="${this.worldColorQuery}" placeholder="Cari warna dunia (Ultramarine, Sakura, Batik...)" style="width:100%;padding:8px 10px;border-radius:10px;border:none;background:var(--pc-field);color:var(--pc-title);font-size:12px;margin-bottom:8px" />
+        <div class="pc-tabs" style="margin-bottom:10px">
+          ${groups
+            .map(
+              (g) =>
+                `<button class="pc-tab-btn ${this.worldColorGroup === g ? 'active' : ''}" data-wgroup="${g}">${g}</button>`
+            )
+            .join('')}
+        </div>
+        <div class="clr-world-grid">
+          ${filtered
+            .map(
+              (w) => `
+            <button class="clr-world-item ${w.hex.toLowerCase() === this.activeColor.toLowerCase() ? 'active' : ''}" data-hex="${w.hex}">
+              <span class="clr-world-dot" style="background:${w.hex}"></span>
+              <span class="clr-world-info">
+                <span class="clr-world-name">${w.name}</span>
+                <span class="clr-world-sub">${w.group} • ${w.hex.toUpperCase()}</span>
+              </span>
+            </button>`
+            )
+            .join('')}
+        </div>
+      `;
+    }
+
     this.sheetPanelEl.innerHTML = `
       <div class="sheet-grabber"></div>
       <div class="sheet-header">
-        <h3 class="sheet-title">Colours</h3>
-        <button class="pc-round-btn" id="close-sheet">✓</button>
-      </div>
-      <div style="display:flex;justify-content:center;margin-bottom:14px">
-        <div id="iro-wheel"></div>
-      </div>
-      <div class="swatch-grid">${swatches}</div>
-      <div class="pc-card-group">
-        <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
-          <span>Paste Coolors URL / HEX:</span>
-          <div style="display:flex;gap:6px">
-            <input type="text" id="coolors-input" placeholder="https://coolors.co/... atau #0076fd" style="flex:1;padding:8px;border-radius:10px;border:none;background:var(--pc-field);color:var(--pc-title);font-size:12px" />
-            <button class="pc-action-btn" id="btn-parse-colors">Muat</button>
+        <div class="clr-live-head">
+          <span class="clr-live-box" id="clr-live-box" style="background:${this.activeColor}"></span>
+          <div>
+            <div class="clr-live-name" id="clr-live-name">${nearest.name} <span style="opacity:0.65;font-weight:500">(${nearest.group})</span></div>
+            <div class="clr-live-meta" id="clr-live-meta">${this.activeColor.toUpperCase()} • OKLCH(${Math.round(oklch.l * 100)}% ${oklch.c.toFixed(2)} ${Math.round(oklch.h)}°)</div>
           </div>
         </div>
-        <div class="setting-row">
-          <span>Ambil Palet dari Foto</span>
-          <input type="file" id="photo-palette-input" accept="image/*" style="max-width:170px;font-size:11px" />
-        </div>
-        <div class="setting-row">
-          <span>Ekspor Palet (.swatches)</span>
-          <button class="pc-pill-btn" id="btn-export-swatches">Ekspor</button>
-        </div>
+        <button class="pc-round-btn" id="close-sheet">${pcSvg('check', 15)}</button>
       </div>
+      <div class="pc-tabs" style="margin-bottom:10px">
+        <button class="pc-tab-btn ${this.colorTab === 'wheel' ? 'active' : ''}" data-ctab="wheel">Wheel</button>
+        <button class="pc-tab-btn ${this.colorTab === 'oklch' ? 'active' : ''}" data-ctab="oklch">OKLCH</button>
+        <button class="pc-tab-btn ${this.colorTab === 'harmony' ? 'active' : ''}" data-ctab="harmony">Harmoni</button>
+        <button class="pc-tab-btn ${this.colorTab === 'world' ? 'active' : ''}" data-ctab="world">Dunia (${WORLD_COLORS.length})</button>
+      </div>
+      ${tabBody}
+      <div class="clr-section-label" style="margin-top:10px">Riwayat Warna</div>
+      <div class="swatch-grid" style="margin-bottom:4px">${recentHtml}</div>
     `;
-    const wheel = new (iro.ColorPicker as unknown as new (el: string, opts: object) => { on: (ev: string, cb: (c: { hexString: string }) => void) => void })(
-      '#iro-wheel',
-      { width: 175, color: this.activeColor }
-    );
-    wheel.on('color:change', (c) => this.applyColor(c.hexString));
+
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-ctab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.colorTab = btn.dataset.ctab as 'wheel' | 'oklch' | 'harmony' | 'world';
+        this.renderColorsSheet();
+      });
+    });
+
     this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-hex]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.applyColor(btn.dataset.hex!);
-        this.closeSheet();
+        this.renderColorsSheet();
       });
     });
-    this.getEl('btn-parse-colors').addEventListener('click', () => {
-      const raw = (this.getEl('coolors-input') as HTMLInputElement).value.trim();
-      const parsed = parseColors(raw);
-      if (parsed.length > 0) {
-        this.paletteColors = parsed.slice(0, 30);
-        this.applyColor(this.paletteColors[0]);
+
+    if (this.colorTab === 'wheel') {
+      const wheel = new (iro.ColorPicker as unknown as new (el: string, opts: object) => {
+        on: (ev: string, cb: (c: { hexString: string }) => void) => void;
+      })('#iro-wheel', { width: 170, color: this.activeColor });
+      wheel.on('color:change', (c) => {
+        this.applyColor(c.hexString, false);
+        this.updateLiveColorHeader();
+      });
+
+      this.getEl('btn-parse-colors').addEventListener('click', () => {
+        const raw = (this.getEl('coolors-input') as HTMLInputElement).value.trim();
+        const parsed = parseColors(raw);
+        if (parsed.length > 0) {
+          this.paletteColors = parsed.slice(0, 30);
+          this.applyColor(this.paletteColors[0]);
+          this.renderColorsSheet();
+          this.showToast(`${this.paletteColors.length} warna dimuat`);
+        } else {
+          this.showToast('Format warna tidak dikenali');
+        }
+      });
+      this.getEl('btn-export-swatches').addEventListener('click', () => {
+        const zipBytes = buildSwatchesZip('Sketch Palette', this.paletteColors);
+        const blob = new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' });
+        this.downloadBlob(blob, `${slugifyFilename('Sketch Palette')}.swatches`);
+        this.showToast('.swatches diekspor');
+      });
+      (this.getEl('photo-palette-input') as HTMLInputElement).addEventListener(
+        'change',
+        async (e) => {
+          const file = (e.target as HTMLInputElement).files?.[0];
+          if (!file) return;
+          const colors = await extractPaletteFromImageFile(file, 12);
+          if (colors.length > 0) {
+            this.paletteColors = colors;
+            this.applyColor(colors[0]);
+            this.renderColorsSheet();
+            this.showToast(`${colors.length} warna diekstrak`);
+          }
+        }
+      );
+    } else if (this.colorTab === 'oklch') {
+      const lEl = this.getEl('ok-l') as HTMLInputElement;
+      const cEl = this.getEl('ok-c') as HTMLInputElement;
+      const hEl = this.getEl('ok-h') as HTMLInputElement;
+      const syncOklch = () => {
+        const l = Number(lEl.value) / 100;
+        const c = Number(cEl.value);
+        const h = Number(hEl.value);
+        this.getEl('ok-l-val').textContent = `${Math.round(l * 100)}%`;
+        this.getEl('ok-c-val').textContent = c.toFixed(2);
+        this.getEl('ok-h-val').textContent = `${Math.round(h)}°`;
+        const hex = oklchToHex(l, c, h);
+        this.applyColor(hex, false);
+        this.updateLiveColorHeader();
+      };
+      lEl.addEventListener('input', syncOklch);
+      cEl.addEventListener('input', syncOklch);
+      hEl.addEventListener('input', syncOklch);
+    } else if (this.colorTab === 'harmony') {
+      this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-hmode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.harmonyMode = btn.dataset.hmode as HarmonyKind;
+          this.renderColorsSheet();
+        });
+      });
+      this.getEl('btn-save-harmony').addEventListener('click', () => {
+        const harm = getColorHarmonies(this.activeColor, this.harmonyMode);
+        this.paletteColors = Array.from(new Set([...harm, ...this.paletteColors])).slice(0, 24);
+        this.showToast('Harmoni ditambahkan ke palet');
+      });
+    } else {
+      const searchEl = this.getEl('world-color-search') as HTMLInputElement;
+      searchEl.addEventListener('input', () => {
+        this.worldColorQuery = searchEl.value;
         this.renderColorsSheet();
-        this.showToast(`${this.paletteColors.length} warna dimuat`);
-      } else {
-        this.showToast('Format warna tidak dikenali');
-      }
-    });
-    this.getEl('btn-export-swatches').addEventListener('click', () => {
-      const zipBytes = buildSwatchesZip('Sketch Palette', this.paletteColors);
-      const blob = new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' });
-      this.downloadBlob(blob, `${slugifyFilename('Sketch Palette')}.swatches`);
-      this.showToast('.swatches diekspor');
-    });
-    (this.getEl('photo-palette-input') as HTMLInputElement).addEventListener('change', async (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
-      if (!file) return;
-      const colors = await extractPaletteFromImageFile(file, 12);
-      if (colors.length > 0) {
-        this.paletteColors = colors;
-        this.applyColor(colors[0]);
-        this.renderColorsSheet();
-        this.showToast(`${colors.length} warna diekstrak`);
-      }
-    });
+        const next = document.getElementById('world-color-search') as HTMLInputElement | null;
+        if (next) {
+          next.focus();
+          next.setSelectionRange(next.value.length, next.value.length);
+        }
+      });
+      this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-wgroup]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.worldColorGroup = btn.dataset.wgroup!;
+          this.renderColorsSheet();
+        });
+      });
+    }
   }
 
-  private applyColor(hex: string): void {
+  private updateLiveColorHeader(): void {
+    const nearest = findNearestWorldColor(this.activeColor);
+    const oklch = hexToOklch(this.activeColor);
+    const box = document.getElementById('clr-live-box');
+    const name = document.getElementById('clr-live-name');
+    const meta = document.getElementById('clr-live-meta');
+    if (box) box.style.background = this.activeColor;
+    if (name) {
+      name.innerHTML = `${nearest.name} <span style="opacity:0.65;font-weight:500">(${nearest.group})</span>`;
+    }
+    if (meta) {
+      meta.textContent = `${this.activeColor.toUpperCase()} • OKLCH(${Math.round(oklch.l * 100)}% ${oklch.c.toFixed(2)} ${Math.round(oklch.h)}°)`;
+    }
+  }
+
+  private applyColor(hex: string, recordRecent = true): void {
     this.activeColor = hex;
     this.getEl('color-dot').style.background = hex;
+    if (recordRecent) {
+      const norm = hex.toLowerCase();
+      this.recentColors = [hex, ...this.recentColors.filter((c) => c.toLowerCase() !== norm)].slice(0, 8);
+    }
     if (this.toolMode === 'eraser') this.setToolMode('brush');
   }
 

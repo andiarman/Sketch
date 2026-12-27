@@ -1415,3 +1415,141 @@ body.right-handed .pc-drag-card {
   justify-content: center;
   gap: 4px;
 }
+
+/* Rich 2026 Colours Picker (OKLCH, Harmonies, World Pigments) */
+.clr-live-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.clr-live-box {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1.5px solid var(--pc-capsule-edge);
+  flex-shrink: 0;
+}
+
+.clr-live-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--pc-title);
+}
+
+.clr-live-meta {
+  font-size: 11px;
+  color: var(--pc-gallery-name);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.clr-tone-bar {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  height: 28px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--pc-capsule-edge);
+}
+
+.clr-tone-step {
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+
+.clr-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--pc-gallery-name);
+  margin-bottom: 6px;
+}
+
+.clr-mini-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--pc-capsule-edge);
+}
+
+.clr-harmony-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 8px;
+}
+
+.clr-harmony-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--pc-capsule-edge);
+  background: var(--pc-row);
+  color: var(--pc-title);
+  cursor: pointer;
+}
+
+.clr-harmony-swatch {
+  width: 100%;
+  height: 36px;
+  border-radius: 8px;
+}
+
+.clr-harmony-hex {
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.clr-world-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.clr-world-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--pc-row);
+  color: var(--pc-title);
+  text-align: left;
+  cursor: pointer;
+}
+
+.clr-world-item.active {
+  border-color: var(--pc-accent);
+}
+
+.clr-world-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  flex-shrink: 0;
+}
+
+.clr-world-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.clr-world-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clr-world-sub {
+  font-size: 9.5px;
+  color: var(--pc-gallery-name);
+}
