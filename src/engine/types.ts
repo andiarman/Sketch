@@ -142,6 +142,7 @@ export interface CanvasTransform {
 
 export type GuideMode = 'none' | 'grid2d' | 'isometric';
 export type SymmetryMode = 'none' | 'vertical' | 'horizontal' | 'quad';
+export type CanvasMode = 'infinity' | 'fixed' | 'animation';
 
 export interface RecordedStroke {
   brushId: BrushId;

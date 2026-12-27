@@ -5,6 +5,7 @@ import { renderFlowerStroke, renderPerfectFreehandStroke } from './strokeRendere
 import { getWasmCore } from './wasmBridge';
 import type {
   BlendMode,
+  CanvasMode,
   CanvasTransform,
   LayerItem,
   ThumbSettings,
@@ -55,6 +56,10 @@ export class LayerManager {
   layers: LayerItem[] = [];
   activeIndex = 0;
   backgroundColor = '#ffffff';
+  canvasMode: CanvasMode = 'infinity';
+  canvasWidth = 0;
+  canvasHeight = 0;
+  isPlayingAnimation = false;
   onionSkin = false;
   pressureMode: ThumbSettings['pressureMode'] = 'auto';
   private undoStack: HistoryEntry[] = [];
@@ -737,8 +742,39 @@ export class LayerManager {
   ): void {
     targetCtx.save();
     targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-    targetCtx.fillStyle = this.backgroundColor;
-    targetCtx.fillRect(0, 0, viewW * this.dpr, viewH * this.dpr);
+
+    const hasFixedBounds =
+      this.canvasMode !== 'infinity' && this.canvasWidth > 0 && this.canvasHeight > 0;
+    if (hasFixedBounds) {
+      targetCtx.fillStyle = '#12141a';
+      targetCtx.fillRect(0, 0, viewW * this.dpr, viewH * this.dpr);
+
+      targetCtx.save();
+      targetCtx.setTransform(
+        transform.scale * this.dpr,
+        0,
+        0,
+        transform.scale * this.dpr,
+        transform.tx * this.dpr,
+        transform.ty * this.dpr
+      );
+      targetCtx.shadowColor = 'rgba(0,0,0,0.45)';
+      targetCtx.shadowBlur = 18;
+      targetCtx.fillStyle = this.backgroundColor;
+      targetCtx.fillRect(0, 0, this.canvasWidth, this.canvasHeight);
+      targetCtx.shadowBlur = 0;
+      targetCtx.strokeStyle = 'rgba(255,255,255,0.16)';
+      targetCtx.lineWidth = 1.5 / Math.max(0.1, transform.scale);
+      targetCtx.strokeRect(0, 0, this.canvasWidth, this.canvasHeight);
+
+      targetCtx.beginPath();
+      targetCtx.rect(0, 0, this.canvasWidth, this.canvasHeight);
+      targetCtx.clip();
+      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+    } else {
+      targetCtx.fillStyle = this.backgroundColor;
+      targetCtx.fillRect(0, 0, viewW * this.dpr, viewH * this.dpr);
+    }
 
     const worldLeft = -transform.tx / transform.scale;
     const worldTop = -transform.ty / transform.scale;
@@ -755,8 +791,11 @@ export class LayerManager {
     let hasClipBase = false;
     for (let idx = 0; idx < this.layers.length; idx++) {
       const layer = this.layers[idx];
-      const isOnion = this.onionSkin && idx === this.activeIndex - 1;
-      if (!isOnion && (!layer.visible || layer.opacity <= 0)) {
+      const isAnim = this.canvasMode === 'animation';
+      const isOnion = !this.isPlayingAnimation && this.onionSkin && idx === this.activeIndex - 1;
+      if (isAnim) {
+        if (idx !== this.activeIndex && !isOnion) continue;
+      } else if (!isOnion && (!layer.visible || layer.opacity <= 0)) {
         if (!layer.clippingMask) hasClipBase = false;
         continue;
       }
@@ -862,10 +901,16 @@ export class LayerManager {
       targetCtx.globalCompositeOperation = layer.blendMode;
       targetCtx.drawImage(layerSource, 0, 0);
     }
+    if (hasFixedBounds) {
+      targetCtx.restore();
+    }
     targetCtx.restore();
   }
 
   getContentBounds(): { minX: number; minY: number; width: number; height: number } {
+    if (this.canvasMode !== 'infinity' && this.canvasWidth > 0 && this.canvasHeight > 0) {
+      return { minX: 0, minY: 0, width: this.canvasWidth, height: this.canvasHeight };
+    }
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;

@@ -35,6 +35,7 @@ import {
 import type {
   BlendMode,
   BrushId,
+  CanvasMode,
   CanvasTransform,
   GuideMode,
   RawInputPoint,
@@ -175,6 +176,7 @@ export class SketchApp {
       this.compositeAll();
       this.updateTopBarState();
       this.updateSideSlidersUI();
+      this.renderAnimTimelineBar();
     } else {
       this.compositeAll();
       this.updateTopBarState();
@@ -292,6 +294,9 @@ export class SketchApp {
         </div>
         <img id="pc-ref-img" alt="Reference" />
       </div>
+
+      <!-- Animation Mode Timeline & Player Bar -->
+      <div class="anim-bar ui-chrome" id="anim-bar"></div>
     `;
 
     this.viewportEl = this.getEl('viewport');
@@ -1857,13 +1862,19 @@ export class SketchApp {
     const cardsHtml = await Promise.all(
       list.map(async (item) => {
         const thumbUrl = item.thumbnailBlob ? URL.createObjectURL(item.thumbnailBlob) : '';
+        const modeTag =
+          item.canvasMode === 'animation'
+            ? `🎬 ${item.layers.length}f • ${item.fps || 8}fps`
+            : item.canvasMode === 'fixed' && item.canvasWidth && item.canvasHeight
+              ? `📐 ${item.canvasWidth}×${item.canvasHeight}`
+              : `∞ ${item.layers.length} layers`;
         return `
           <div class="gallery-card" data-open-id="${item.id}">
             <div class="gallery-thumb">
               ${thumbUrl ? `<img src="${thumbUrl}" alt="${item.title}" />` : '<span style="color:#999;font-size:12px">Empty</span>'}
             </div>
             <div class="gallery-name">${item.title}</div>
-            <div class="gallery-meta">${item.layers.length} layers</div>
+            <div class="gallery-meta">${modeTag}</div>
           </div>
         `;
       })
@@ -1887,16 +1898,7 @@ export class SketchApp {
       this.galleryScreenEl.classList.remove('open');
     });
     this.getEl('gal-new').addEventListener('click', () => {
-      this.currentProjectId = `artwork-${Date.now()}`;
-      this.currentProjectTitle = `Artwork ${list.length + 1}`;
-      this.layers = new LayerManager(this.logicalW, this.logicalH);
-      this.transform = { scale: 1, tx: 0, ty: 0 };
-      this.recordedStrokes = [];
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#canvas=${encodeURIComponent(this.currentProjectId)}`);
-      this.applyStageTransform();
-      this.updateTopBarState();
-      this.galleryScreenEl.classList.remove('open');
-      this.showToast(`Created ${this.currentProjectTitle}`);
+      this.openNewCanvasModal(list.length + 1);
     });
 
     const emptyEl = document.getElementById('gal-empty-state');
@@ -1980,13 +1982,296 @@ export class SketchApp {
           return;
         }
         this.currentProjectId = id;
+        this.stopAnimationPlayback();
         this.layers = new LayerManager(this.logicalW, this.logicalH);
         this.transform = { scale: 1, tx: 0, ty: 0 };
         await this.restoreFromIndexedDB(id);
         window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#canvas=${encodeURIComponent(id)}`);
         this.applyStageTransform();
         this.updateTopBarState();
+        this.renderAnimTimelineBar();
         this.galleryScreenEl.classList.remove('open');
+      });
+    });
+  }
+
+  private animationFps = 8;
+  private animTimer: number | null = null;
+
+  private fitArtboardTransform(w: number, h: number): CanvasTransform {
+    const padX = 76;
+    const padY = 120;
+    const availW = Math.max(120, this.logicalW - padX * 2);
+    const availH = Math.max(120, this.logicalH - padY * 2);
+    const scale = Math.max(0.08, Math.min(2, Math.min(availW / w, availH / h)));
+    return {
+      scale,
+      tx: (this.logicalW - w * scale) * 0.5,
+      ty: (this.logicalH - h * scale) * 0.5
+    };
+  }
+
+  private openNewCanvasModal(nextIdx: number): void {
+    const modal = document.getElementById('xfer-modal');
+    if (!modal) return;
+
+    const presets = [
+      { id: 'screen', label: `Layar (${this.logicalW}×${this.logicalH})`, w: this.logicalW, h: this.logicalH },
+      { id: 'sq', label: 'Square 1:1 (2048×2048)', w: 2048, h: 2048 },
+      { id: 'ig', label: 'Portrait 4:5 (1080×1350)', w: 1080, h: 1350 },
+      { id: 'a4p', label: 'A4 Portrait (2480×3508)', w: 2480, h: 3508 },
+      { id: 'uhd', label: '4K Landscape (3840×2160)', w: 3840, h: 2160 },
+      { id: 'comic', label: 'Comic (1600×2400)', w: 1600, h: 2400 }
+    ];
+
+    let selectedMode: CanvasMode = 'infinity';
+
+    const close = () => {
+      modal.classList.remove('open');
+      modal.innerHTML = '';
+    };
+
+    modal.innerHTML = `
+      <div class="xfer-card">
+        <div class="xfer-header">
+          <div>
+            <div class="xfer-title">Kanvas Baru</div>
+            <div class="xfer-sub">Pilih mode kanvas untuk karya ini</div>
+          </div>
+          <button class="pc-round-btn" id="nc-close">✕</button>
+        </div>
+
+        <div class="nc-mode-grid">
+          <button class="nc-mode-btn active" data-nc-mode="infinity">
+            <span class="nc-mode-icon">∞</span>
+            <span class="nc-mode-name">Infinity</span>
+            <span class="nc-mode-desc">Tak terbatas</span>
+          </button>
+          <button class="nc-mode-btn" data-nc-mode="fixed">
+            <span class="nc-mode-icon">📐</span>
+            <span class="nc-mode-name">Ukuran Kanvas</span>
+            <span class="nc-mode-desc">Preset / Custom</span>
+          </button>
+          <button class="nc-mode-btn" data-nc-mode="animation">
+            <span class="nc-mode-icon">🎬</span>
+            <span class="nc-mode-name">Animasi</span>
+            <span class="nc-mode-desc">Frame & Play</span>
+          </button>
+        </div>
+
+        <div id="nc-size-section" style="display:none;flex-direction:column;gap:8px">
+          <label class="nc-label">Preset Ukuran Kanvas</label>
+          <select id="nc-preset" class="nc-select">
+            ${presets.map((p) => `<option value="${p.id}">${p.label}</option>`).join('')}
+            <option value="custom">Custom (Atur Sendiri)</option>
+          </select>
+          <div class="nc-dim-row">
+            <div>
+              <label class="nc-label">Lebar (px)</label>
+              <input type="number" id="nc-w" min="128" max="8192" value="${this.logicalW}" class="nc-input" />
+            </div>
+            <div>
+              <label class="nc-label">Tinggi (px)</label>
+              <input type="number" id="nc-h" min="128" max="8192" value="${this.logicalH}" class="nc-input" />
+            </div>
+          </div>
+        </div>
+
+        <div id="nc-anim-section" style="display:none;flex-direction:column;gap:6px">
+          <label class="nc-label">Kecepatan Animasi (FPS)</label>
+          <select id="nc-fps" class="nc-select">
+            <option value="4">4 FPS (Lambat / Sketsa)</option>
+            <option value="8" selected>8 FPS (Standar Animasi)</option>
+            <option value="12">12 FPS (Halus)</option>
+            <option value="24">24 FPS (Sinematik)</option>
+          </select>
+        </div>
+
+        <button class="pc-pill-btn xfer-primary-btn" id="nc-create" style="width:100%;justify-content:center;height:44px">
+          ✨ Buat Kanvas
+        </button>
+      </div>
+    `;
+    modal.classList.add('open');
+
+    const sizeSec = document.getElementById('nc-size-section')!;
+    const animSec = document.getElementById('nc-anim-section')!;
+    const presetEl = document.getElementById('nc-preset') as HTMLSelectElement;
+    const wEl = document.getElementById('nc-w') as HTMLInputElement;
+    const hEl = document.getElementById('nc-h') as HTMLInputElement;
+    const fpsEl = document.getElementById('nc-fps') as HTMLSelectElement;
+
+    modal.querySelectorAll<HTMLButtonElement>('[data-nc-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedMode = btn.dataset.ncMode as CanvasMode;
+        modal.querySelectorAll('[data-nc-mode]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        sizeSec.style.display = selectedMode === 'infinity' ? 'none' : 'flex';
+        animSec.style.display = selectedMode === 'animation' ? 'flex' : 'none';
+      });
+    });
+
+    presetEl.addEventListener('change', () => {
+      const found = presets.find((p) => p.id === presetEl.value);
+      if (found) {
+        wEl.value = String(found.w);
+        hEl.value = String(found.h);
+      }
+    });
+    const markCustom = () => {
+      presetEl.value = 'custom';
+    };
+    wEl.addEventListener('input', markCustom);
+    hEl.addEventListener('input', markCustom);
+
+    document.getElementById('nc-close')?.addEventListener('click', close);
+    document.getElementById('nc-create')?.addEventListener('click', () => {
+      this.stopAnimationPlayback();
+      this.currentProjectId = `artwork-${Date.now()}`;
+      this.currentProjectTitle =
+        selectedMode === 'animation' ? `Animasi ${nextIdx}` : `Artwork ${nextIdx}`;
+      this.layers = new LayerManager(this.logicalW, this.logicalH);
+      this.layers.canvasMode = selectedMode;
+      this.recordedStrokes = [];
+
+      if (selectedMode === 'infinity') {
+        this.layers.canvasWidth = 0;
+        this.layers.canvasHeight = 0;
+        this.transform = { scale: 1, tx: 0, ty: 0 };
+      } else {
+        const w = Math.max(128, Math.min(8192, Number(wEl.value) || this.logicalW));
+        const h = Math.max(128, Math.min(8192, Number(hEl.value) || this.logicalH));
+        this.layers.canvasWidth = w;
+        this.layers.canvasHeight = h;
+        this.transform = this.fitArtboardTransform(w, h);
+        if (selectedMode === 'animation') {
+          this.animationFps = Math.max(2, Math.min(30, Number(fpsEl.value) || 8));
+          this.layers.layers[0].name = 'Frame 1';
+          this.layers.addLayer('Frame 2');
+          this.layers.activeIndex = 0;
+          this.layers.onionSkin = true;
+        }
+      }
+
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}#canvas=${encodeURIComponent(this.currentProjectId)}`
+      );
+      close();
+      this.applyStageTransform();
+      this.updateTopBarState();
+      this.renderAnimTimelineBar();
+      this.galleryScreenEl.classList.remove('open');
+      this.showToast(`Created ${this.currentProjectTitle}`);
+    });
+  }
+
+  private stopAnimationPlayback(): void {
+    if (this.animTimer !== null) {
+      clearInterval(this.animTimer);
+      this.animTimer = null;
+    }
+    this.layers.isPlayingAnimation = false;
+  }
+
+  private toggleAnimationPlayback(): void {
+    if (this.layers.canvasMode !== 'animation') return;
+    if (this.layers.isPlayingAnimation) {
+      this.stopAnimationPlayback();
+      this.compositeAll();
+      this.renderAnimTimelineBar();
+      return;
+    }
+    this.layers.isPlayingAnimation = true;
+    const intervalMs = Math.max(40, Math.round(1000 / this.animationFps));
+    this.animTimer = window.setInterval(() => {
+      if (this.layers.layers.length === 0) return;
+      this.layers.activeIndex = (this.layers.activeIndex + 1) % this.layers.layers.length;
+      this.compositeAll();
+      const idxEl = document.getElementById('anim-frame-counter');
+      if (idxEl) {
+        idxEl.textContent = `${this.layers.activeIndex + 1}/${this.layers.layers.length}`;
+      }
+      document.querySelectorAll<HTMLElement>('[data-anim-f]').forEach((el) => {
+        el.classList.toggle('active', Number(el.dataset.animF) === this.layers.activeIndex);
+      });
+    }, intervalMs);
+    this.renderAnimTimelineBar();
+  }
+
+  private renderAnimTimelineBar(): void {
+    const bar = document.getElementById('anim-bar');
+    if (!bar) return;
+    if (this.layers.canvasMode !== 'animation') {
+      bar.classList.remove('open');
+      bar.innerHTML = '';
+      return;
+    }
+
+    const framesHtml = this.layers.layers
+      .map(
+        (_, idx) =>
+          `<button class="anim-frame-chip ${idx === this.layers.activeIndex ? 'active' : ''}" data-anim-f="${idx}">F${idx + 1}</button>`
+      )
+      .join('');
+
+    bar.innerHTML = `
+      <button class="anim-btn ${this.layers.isPlayingAnimation ? 'playing' : ''}" id="anim-play" title="Play / Pause Animasi">
+        ${this.layers.isPlayingAnimation ? '⏸' : '▶'}
+      </button>
+      <span class="anim-counter" id="anim-frame-counter">${this.layers.activeIndex + 1}/${this.layers.layers.length}</span>
+      <div class="anim-frames-strip">${framesHtml}</div>
+      <button class="anim-btn" id="anim-add-f" title="Tambah Frame Baru">+</button>
+      <button class="anim-btn" id="anim-dup-f" title="Duplikat Frame">⧉</button>
+      <button class="anim-btn ${this.layers.onionSkin ? 'playing' : ''}" id="anim-onion" title="Onion Skin">🧅</button>
+      <select class="anim-fps-sel" id="anim-fps-sel" title="FPS">
+        ${[4, 8, 12, 24]
+          .map((f) => `<option value="${f}" ${this.animationFps === f ? 'selected' : ''}>${f}fps</option>`)
+          .join('')}
+      </select>
+    `;
+    bar.classList.add('open');
+
+    document.getElementById('anim-play')?.addEventListener('click', () => this.toggleAnimationPlayback());
+    document.getElementById('anim-add-f')?.addEventListener('click', () => {
+      this.stopAnimationPlayback();
+      this.layers.addLayer(`Frame ${this.layers.layers.length + 1}`);
+      this.compositeAll();
+      this.updateTopBarState();
+      this.renderAnimTimelineBar();
+      this.scheduleAutoSave();
+    });
+    document.getElementById('anim-dup-f')?.addEventListener('click', () => {
+      this.stopAnimationPlayback();
+      this.layers.duplicateActiveLayer();
+      this.compositeAll();
+      this.updateTopBarState();
+      this.renderAnimTimelineBar();
+      this.scheduleAutoSave();
+    });
+    document.getElementById('anim-onion')?.addEventListener('click', () => {
+      this.layers.onionSkin = !this.layers.onionSkin;
+      this.compositeAll();
+      this.renderAnimTimelineBar();
+    });
+    (document.getElementById('anim-fps-sel') as HTMLSelectElement | null)?.addEventListener(
+      'change',
+      (e) => {
+        this.animationFps = Number((e.target as HTMLSelectElement).value) || 8;
+        if (this.layers.isPlayingAnimation) {
+          this.stopAnimationPlayback();
+          this.toggleAnimationPlayback();
+        }
+        this.scheduleAutoSave();
+      }
+    );
+    bar.querySelectorAll<HTMLButtonElement>('[data-anim-f]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.stopAnimationPlayback();
+        this.layers.activeIndex = Number(btn.dataset.animF);
+        this.compositeAll();
+        this.renderAnimTimelineBar();
       });
     });
   }
@@ -2444,6 +2729,10 @@ export class SketchApp {
         updatedAt: Date.now(),
         backgroundColor: this.layers.backgroundColor,
         activeIndex: this.layers.activeIndex,
+        canvasMode: this.layers.canvasMode,
+        canvasWidth: this.layers.canvasWidth,
+        canvasHeight: this.layers.canvasHeight,
+        fps: this.animationFps,
         thumbnailBlob: thumbBlob,
         layers: serialized
       });
@@ -2459,6 +2748,16 @@ export class SketchApp {
       if (!saved || saved.layers.length === 0) return;
 
       this.currentProjectTitle = saved.title || 'Artwork 1';
+      this.layers.canvasMode = saved.canvasMode ?? 'infinity';
+      this.layers.canvasWidth = saved.canvasWidth ?? 0;
+      this.layers.canvasHeight = saved.canvasHeight ?? 0;
+      this.animationFps = saved.fps ?? 8;
+      if (this.layers.canvasMode !== 'infinity' && this.layers.canvasWidth > 0 && this.layers.canvasHeight > 0) {
+        this.transform = this.fitArtboardTransform(this.layers.canvasWidth, this.layers.canvasHeight);
+        if (this.layers.canvasMode === 'animation') {
+          this.layers.onionSkin = true;
+        }
+      }
       while (this.layers.layers.length < saved.layers.length) {
         this.layers.addLayer();
       }

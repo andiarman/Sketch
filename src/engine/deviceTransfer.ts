@@ -6,7 +6,7 @@ import {
   type SavedSketchPayload,
   type SerializedLayer
 } from './storage';
-import type { BlendMode, VectorStrokeItem } from './types';
+import type { BlendMode, CanvasMode, VectorStrokeItem } from './types';
 
 const PEER_PREFIX = 'andiarman-sketch-xfer-';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -38,6 +38,10 @@ interface BundleManifest {
   updatedAt: number;
   backgroundColor: string;
   activeIndex: number;
+  canvasMode?: CanvasMode;
+  canvasWidth?: number;
+  canvasHeight?: number;
+  fps?: number;
   senderDevice: string;
   senderDeviceId: string;
   thumbnailMime: string | null;
@@ -123,6 +127,10 @@ export async function encodeSketchBundle(payload: SavedSketchPayload): Promise<U
     updatedAt: payload.updatedAt,
     backgroundColor: payload.backgroundColor,
     activeIndex: payload.activeIndex,
+    canvasMode: payload.canvasMode,
+    canvasWidth: payload.canvasWidth,
+    canvasHeight: payload.canvasHeight,
+    fps: payload.fps,
     senderDevice: getDeviceLabel(),
     senderDeviceId: getOrCreateDeviceId(),
     thumbnailMime: thumbMime,
@@ -207,6 +215,10 @@ export function decodeSketchBundle(bundle: Uint8Array): {
     updatedAt: Date.now(),
     backgroundColor: manifest.backgroundColor || '#ffffff',
     activeIndex: Math.min(manifest.activeIndex ?? 0, Math.max(0, layers.length - 1)),
+    canvasMode: manifest.canvasMode,
+    canvasWidth: manifest.canvasWidth,
+    canvasHeight: manifest.canvasHeight,
+    fps: manifest.fps,
     thumbnailBlob,
     layers
   };

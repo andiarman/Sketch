@@ -1,4 +1,4 @@
-import type { BlendMode, VectorStrokeItem } from './types';
+import type { BlendMode, CanvasMode, VectorStrokeItem } from './types';
 
 const LEGACY_DB_NAME = 'notesketch13_db';
 const DB_VERSION = 4;
@@ -98,6 +98,10 @@ export interface SavedSketchPayload {
   updatedAt: number;
   backgroundColor: string;
   activeIndex: number;
+  canvasMode?: CanvasMode;
+  canvasWidth?: number;
+  canvasHeight?: number;
+  fps?: number;
   thumbnailBlob?: Blob;
   layers: SerializedLayer[];
 }
