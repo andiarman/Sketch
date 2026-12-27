@@ -2,6 +2,7 @@ import FloodFill from 'q-floodfill';
 import { applyCanvasFilter, type AdjustmentParams } from './adjustments';
 import { computeStrokePoints } from './pressure';
 import { renderFlowerStroke, renderPerfectFreehandStroke } from './strokeRenderer';
+import { getWasmCore } from './wasmBridge';
 import type {
   BlendMode,
   CanvasTransform,
@@ -410,9 +411,24 @@ export class LayerManager {
     if (px < 0 || py < 0 || px >= workPx || py >= workPx) return false;
 
     const imgData = wCtx.getImageData(0, 0, workPx, workPx);
-    const ff = new FloodFill(imgData);
-    ff.fill(hexColor, px, py, tolerance);
-    wCtx.putImageData(ff.imageData, 0, 0);
+    const wasm = getWasmCore();
+    if (wasm) {
+      let c = hexColor.replace('#', '');
+      if (c.length === 3) c = c.split('').map((ch) => ch + ch).join('');
+      const num = parseInt(c, 16);
+      const fr = (num >> 16) & 255;
+      const fg = (num >> 8) & 255;
+      const fb = num & 255;
+      const ptr = wasm.alloc_pixel_buf(imgData.data.length);
+      new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length).set(imgData.data);
+      wasm.flood_fill_rgba(ptr, workPx, workPx, px, py, fr, fg, fb, 255, tolerance);
+      imgData.data.set(new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length));
+      wCtx.putImageData(imgData, 0, 0);
+    } else {
+      const ff = new FloodFill(imgData);
+      ff.fill(hexColor, px, py, tolerance);
+      wCtx.putImageData(ff.imageData, 0, 0);
+    }
 
     const patches: TilePatch[] = [];
     for (let dx = -1; dx <= 1; dx++) {

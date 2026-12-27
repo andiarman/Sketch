@@ -1,5 +1,8 @@
+import { initWasmCore } from './engine/wasmBridge';
 import './styles/main.css';
 import { SketchApp } from './ui/app';
+
+void initWasmCore();
 
 if ('serviceWorker' in navigator) {
   let refreshing = false;

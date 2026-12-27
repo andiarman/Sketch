@@ -1,4 +1,5 @@
 import type { RawInputPoint } from './types';
+import { getWasmCore } from './wasmBridge';
 
 export interface QuickShapeResult {
   kind: 'line' | 'circle';
@@ -8,9 +9,39 @@ export interface QuickShapeResult {
 /**
  * Mendeteksi apakah goresan tangan mendekati Garis Lurus atau Lingkaran/Elips
  * saat ibu jari ditahan ~400ms di akhir stroke (QuickShape).
+ * Menggunakan Rust WASM jika tersedia.
  */
 export function detectQuickShape(raw: RawInputPoint[]): QuickShapeResult | null {
   if (raw.length < 6) return null;
+
+  const w = getWasmCore();
+  if (w) {
+    const inCount = raw.length;
+    const bufPtr = w.alloc_float_buf(inCount * 2 + 128);
+    const inView = new Float32Array(w.memory.buffer, bufPtr, inCount * 2);
+    for (let i = 0; i < inCount; i++) {
+      inView[i * 2] = raw[i].x;
+      inView[i * 2 + 1] = raw[i].y;
+    }
+    const outPtr = bufPtr + inCount * 2 * 4;
+    const res = w.detect_quick_shape_wasm(bufPtr, inCount, outPtr);
+    if (res === 0) return null;
+    const steps = res === 1 ? 21 : 49;
+    const outView = new Float32Array(w.memory.buffer, outPtr, steps * 2);
+    const t0 = raw[0].timeStamp;
+    const points: RawInputPoint[] = [];
+    for (let i = 0; i < steps; i++) {
+      points.push({
+        x: outView[i * 2],
+        y: outView[i * 2 + 1],
+        timeStamp: t0 + i * 8,
+        pressure: 0.5,
+        width: 1,
+        height: 1
+      });
+    }
+    return { kind: res === 1 ? 'line' : 'circle', points };
+  }
 
   const first = raw[0];
   const last = raw[raw.length - 1];

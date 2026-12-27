@@ -1,9 +1,12 @@
 node_modules/
 dist/
+rust-core/target/
+public/sketch_core.wasm
 .DS_Store
 *.local
 *.log
 *.tmp
+*.wasm
 
 # Cegah file biner berat masuk ke GitHub agar repo tetap ultra-ringan selamanya
 *.png

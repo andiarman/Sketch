@@ -20,6 +20,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Setup Rust (wasm32)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build Rust WASM Core
+        run: |
+          cargo build --manifest-path rust-core/Cargo.toml --target wasm32-unknown-unknown --release
+          cp rust-core/target/wasm32-unknown-unknown/release/sketch_core.wasm public/sketch_core.wasm
       - name: Setup Node
         uses: actions/setup-node@v4
         with:

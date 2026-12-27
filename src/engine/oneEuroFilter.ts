@@ -1,3 +1,5 @@
+import { getWasmCore } from './wasmBridge';
+
 /**
  * One-Euro Filter untuk menghilangkan jitter 240Hz pada sentuhan ibu jari
  * tanpa menimbulkan lag saat goresan cepat.
@@ -85,7 +87,8 @@ export class PointFilter2D {
   }
 
   setStabilization(level01: number): void {
-    // level 0 -> minCutoff 3.5 (minimal smoothing), level 1 -> minCutoff 0.6 (strong)
+    const w = getWasmCore();
+    if (w) w.one_euro_set_stabilization(level01);
     const minCutoff = 3.5 - level01 * 2.9;
     const beta = 0.06 - level01 * 0.035;
     this.fx.setParams(minCutoff, beta);
@@ -93,11 +96,20 @@ export class PointFilter2D {
   }
 
   reset(): void {
+    const w = getWasmCore();
+    if (w) w.one_euro_reset();
     this.fx.reset();
     this.fy.reset();
   }
 
   filter(x: number, y: number, timeStampMs: number): { x: number; y: number } {
+    const w = getWasmCore();
+    if (w) {
+      const outPtr = w.alloc_float_buf(2);
+      w.one_euro_filter(x, y, timeStampMs, outPtr);
+      const view = new Float32Array(w.memory.buffer, outPtr, 2);
+      return { x: view[0], y: view[1] };
+    }
     return {
       x: this.fx.filter(x, timeStampMs),
       y: this.fy.filter(y, timeStampMs)
