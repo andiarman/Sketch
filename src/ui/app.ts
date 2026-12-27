@@ -1789,6 +1789,16 @@ export class SketchApp {
     const right = (this.logicalW - tx) / scale;
     const bottom = (this.logicalH - ty) / scale;
 
+    // Subtle origin marker (0,0) agar terasa saat pan di Infinite Canvas
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.25)';
+    ctx.lineWidth = 1 / scale;
+    ctx.beginPath();
+    ctx.moveTo(-12 / scale, 0);
+    ctx.lineTo(12 / scale, 0);
+    ctx.moveTo(0, -12 / scale);
+    ctx.lineTo(0, 12 / scale);
+    ctx.stroke();
+
     if (this.guideMode === 'grid2d') {
       ctx.strokeStyle = 'rgba(0, 118, 253, 0.25)';
       ctx.lineWidth = 1 / scale;

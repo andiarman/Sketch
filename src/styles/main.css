@@ -258,10 +258,10 @@ body.is-drawing.auto-hide-ui .ui-chrome {
   border: 0.5px solid var(--pc-capsule-edge);
 }
 
-/* Top-Right Undo / Redo / QuickMenu Capsule */
+/* Bottom-Right Undo / Redo / QuickMenu Capsule (Thumb-reachable, zero overlap on 393px) */
 .pc-top-right {
   position: fixed;
-  top: calc(10px + var(--safe-top));
+  bottom: calc(14px + var(--safe-bottom));
   right: 12px;
   display: flex;
   align-items: center;
