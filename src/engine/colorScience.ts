@@ -231,3 +231,143 @@ export function findNearestWorldColor(hex: string): WorldColorEntry {
   }
   return best;
 }
+
+/**
+ * Renders an interactive 2D OKLCH Chroma (X) x Lightness (Y) spectrum for a given Hue.
+ */
+export function renderOklch2DPlane(canvas: HTMLCanvasElement, hueDeg: number): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
+  const hRad = (hueDeg * Math.PI) / 180;
+  const cosH = Math.cos(hRad);
+  const sinH = Math.sin(hRad);
+
+  for (let y = 0; y < h; y++) {
+    const l = 0.97 - (y / Math.max(1, h - 1)) * 0.9;
+    for (let x = 0; x < w; x++) {
+      const c = (x / Math.max(1, w - 1)) * 0.34;
+      const a = c * cosH;
+      const b = c * sinH;
+
+      const l_ = l + 0.3963377774 * a + 0.2158037573 * b;
+      const m_ = l - 0.1055613458 * a - 0.0638541728 * b;
+      const s_ = l - 0.0894841775 * a - 1.291485548 * b;
+
+      const l3 = l_ * l_ * l_;
+      const m3 = m_ * m_ * m_;
+      const s3 = s_ * s_ * s_;
+
+      const rLin = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
+      const gLin = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
+      const bLin = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3;
+
+      const idx = (y * w + x) * 4;
+      data[idx] = Math.round(linearToSrgb(rLin) * 255);
+      data[idx + 1] = Math.round(linearToSrgb(gLin) * 255);
+      data[idx + 2] = Math.round(linearToSrgb(bLin) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+/**
+ * Renders a perceptual OKLCH Hue rainbow strip (0..360 deg).
+ */
+export function renderOklchHueStrip(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  for (let x = 0; x < w; x++) {
+    const hue = (x / Math.max(1, w - 1)) * 360;
+    ctx.fillStyle = oklchToHex(0.72, 0.22, hue);
+    ctx.fillRect(x, 0, 1, h);
+  }
+}
+
+/**
+ * Renders a visual Color Harmony Wheel with geometric lines connecting harmony nodes.
+ */
+export function renderHarmonyWheelCanvas(
+  canvas: HTMLCanvasElement,
+  activeHex: string,
+  mode: HarmonyKind
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const outerR = Math.min(cx, cy) - 10;
+  const innerR = outerR * 0.62;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Draw OKLCH hue ring
+  for (let deg = 0; deg < 360; deg += 2) {
+    const a0 = ((deg - 1.5) * Math.PI) / 180;
+    const a1 = ((deg + 1.5) * Math.PI) / 180;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, a0, a1);
+    ctx.arc(cx, cy, innerR, a1, a0, true);
+    ctx.closePath();
+    ctx.fillStyle = oklchToHex(0.72, 0.22, deg);
+    ctx.fill();
+  }
+
+  // Inner dark disc
+  ctx.beginPath();
+  ctx.arc(cx, cy, innerR - 2, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(20, 20, 24, 0.85)';
+  ctx.fill();
+
+  const harmonies = getColorHarmonies(activeHex, mode);
+  const { h: baseH } = hexToOklch(activeHex);
+  const norm = (deg: number) => ((deg % 360) + 360) % 360;
+  const offsets: Record<HarmonyKind, number[]> = {
+    complementary: [0, 180],
+    analogous: [-30, 0, 30],
+    triadic: [0, 120, 240],
+    split: [0, 150, 210],
+    tetradic: [0, 90, 180, 270]
+  };
+  const midR = (outerR + innerR) * 0.5;
+  const pts = offsets[mode].map((off, idx) => {
+    const rad = (norm(baseH + off) * Math.PI) / 180;
+    return {
+      x: cx + Math.cos(rad) * midR,
+      y: cy + Math.sin(rad) * midR,
+      hex: harmonies[idx]
+    };
+  });
+
+  // Connect geometric harmony polygon/lines
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  pts.forEach((p, i) => {
+    if (i === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  });
+  if (pts.length > 2 && mode !== 'analogous') ctx.closePath();
+  ctx.stroke();
+
+  // Draw harmony nodes
+  pts.forEach((p, i) => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, i === 0 || (mode === 'analogous' && i === 1) ? 9 : 7, 0, Math.PI * 2);
+    ctx.fillStyle = p.hex;
+    ctx.fill();
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+  });
+  ctx.restore();
+}

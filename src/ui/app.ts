@@ -8,6 +8,9 @@ import {
   getOklchToneRamp,
   hexToOklch,
   oklchToHex,
+  renderHarmonyWheelCanvas,
+  renderOklch2DPlane,
+  renderOklchHueStrip,
   type HarmonyKind
 } from '../engine/colorScience';
 import { LayerManager, parseTileKey } from '../engine/layerManager';
@@ -1284,6 +1287,7 @@ export class SketchApp {
   private harmonyMode: HarmonyKind = 'triadic';
   private worldColorGroup = 'Semua';
   private worldColorQuery = '';
+  private prevColor = '#111827';
   private recentColors: string[] = ['#111827', '#e32636', '#120a8f', '#f8b500', '#40826d'];
 
   private renderColorsSheet(): void {
@@ -1341,34 +1345,31 @@ export class SketchApp {
       const lPct = Math.round(oklch.l * 100);
       const cVal = oklch.c.toFixed(2);
       const hDeg = Math.round(oklch.h);
+      const curX = Math.round((oklch.c / 0.34) * 100);
+      const curY = Math.round(((0.97 - oklch.l) / 0.9) * 100);
+      const hueX = Math.round((oklch.h / 360) * 100);
       const warmHex = oklchToHex(oklch.l, Math.max(0.06, oklch.c), (oklch.h - 18 + 360) % 360);
       const coolHex = oklchToHex(oklch.l, Math.max(0.06, oklch.c), (oklch.h + 18) % 360);
       tabBody = `
-        <div class="pc-card-group">
+        <div class="oklch-plane-wrap" id="oklch-plane-wrap">
+          <canvas id="oklch-2d-plane" width="220" height="128"></canvas>
+          <div class="oklch-cursor" id="oklch-cursor" style="left:${Math.max(4, Math.min(96, curX))}%;top:${Math.max(4, Math.min(96, curY))}%"></div>
+        </div>
+        <div class="oklch-hue-wrap" id="oklch-hue-wrap">
+          <canvas id="oklch-hue-bar" width="240" height="18"></canvas>
+          <div class="oklch-hue-thumb" id="oklch-hue-thumb" style="left:${Math.max(2, Math.min(98, hueX))}%"></div>
+        </div>
+        <div class="pc-card-group" style="margin-top:8px">
           <div class="setting-row">
-            <span>Lightness (<b id="ok-l-val">${lPct}%</b>)</span>
-            <input type="range" id="ok-l" min="5" max="98" step="1" value="${lPct}" />
-          </div>
-          <div class="setting-row">
-            <span>Chroma (<b id="ok-c-val">${cVal}</b>)</span>
-            <input type="range" id="ok-c" min="0" max="0.34" step="0.01" value="${oklch.c.toFixed(2)}" />
-          </div>
-          <div class="setting-row">
-            <span>Hue (<b id="ok-h-val">${hDeg}°</b>)</span>
-            <input type="range" id="ok-h" min="0" max="360" step="1" value="${hDeg}" />
+            <span>L <b id="ok-l-val">${lPct}%</b> · C <b id="ok-c-val">${cVal}</b> · H <b id="ok-h-val">${hDeg}°</b></span>
+            <div style="display:flex;gap:6px">
+              <button class="pc-pill-btn" data-hex="${warmHex}" title="Lebih Hangat"><span class="clr-mini-dot" style="background:${warmHex}"></span> Hangat</button>
+              <button class="pc-pill-btn" data-hex="${coolHex}" title="Lebih Dingin"><span class="clr-mini-dot" style="background:${coolHex}"></span> Dingin</button>
+            </div>
           </div>
         </div>
         <div class="clr-section-label">Value Ramp OKLCH (Shadow → Highlight)</div>
         <div class="clr-tone-bar">${toneHtml}</div>
-        <div class="clr-section-label" style="margin-top:10px">Pergeseran Suhu Warna</div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-          <button class="pc-pill-btn" data-hex="${warmHex}" style="justify-content:center;gap:8px">
-            <span class="clr-mini-dot" style="background:${warmHex}"></span> Lebih Hangat
-          </button>
-          <button class="pc-pill-btn" data-hex="${coolHex}" style="justify-content:center;gap:8px">
-            <span class="clr-mini-dot" style="background:${coolHex}"></span> Lebih Dingin
-          </button>
-        </div>
       `;
     } else if (this.colorTab === 'harmony') {
       const harmonies = getColorHarmonies(this.activeColor, this.harmonyMode);
@@ -1380,13 +1381,16 @@ export class SketchApp {
         { id: 'tetradic', label: 'Tetradik' }
       ];
       tabBody = `
-        <div class="pc-tabs" style="margin-bottom:10px">
+        <div class="pc-tabs" style="margin-bottom:8px">
           ${modes
             .map(
               (m) =>
                 `<button class="pc-tab-btn ${this.harmonyMode === m.id ? 'active' : ''}" data-hmode="${m.id}">${m.label}</button>`
             )
             .join('')}
+        </div>
+        <div style="display:flex;justify-content:center;margin-bottom:8px">
+          <canvas id="harmony-wheel-canvas" width="168" height="168"></canvas>
         </div>
         <div class="clr-harmony-grid">
           ${harmonies
@@ -1399,7 +1403,7 @@ export class SketchApp {
             )
             .join('')}
         </div>
-        <button class="pc-pill-btn xfer-primary-btn" id="btn-save-harmony" style="width:100%;justify-content:center;margin-top:10px">
+        <button class="pc-action-btn" id="btn-save-harmony" style="width:100%;padding:10px;margin-top:8px">
           Simpan Harmoni ke Palet Utama
         </button>
       `;
@@ -1442,7 +1446,10 @@ export class SketchApp {
       <div class="sheet-grabber"></div>
       <div class="sheet-header">
         <div class="clr-live-head">
-          <span class="clr-live-box" id="clr-live-box" style="background:${this.activeColor}"></span>
+          <div class="clr-split-pill" title="Kiri: Sebelumnya (klik untuk kembali) | Kanan: Aktif">
+            <button class="clr-split-half" id="clr-prev-box" style="background:${this.prevColor}" data-hex="${this.prevColor}"></button>
+            <span class="clr-split-half" id="clr-live-box" style="background:${this.activeColor}"></span>
+          </div>
           <div>
             <div class="clr-live-name" id="clr-live-name">${nearest.name} <span style="opacity:0.65;font-weight:500">(${nearest.group})</span></div>
             <div class="clr-live-meta" id="clr-live-meta">${this.activeColor.toUpperCase()} • OKLCH(${Math.round(oklch.l * 100)}% ${oklch.c.toFixed(2)} ${Math.round(oklch.h)}°)</div>
@@ -1518,24 +1525,70 @@ export class SketchApp {
         }
       );
     } else if (this.colorTab === 'oklch') {
-      const lEl = this.getEl('ok-l') as HTMLInputElement;
-      const cEl = this.getEl('ok-c') as HTMLInputElement;
-      const hEl = this.getEl('ok-h') as HTMLInputElement;
-      const syncOklch = () => {
-        const l = Number(lEl.value) / 100;
-        const c = Number(cEl.value);
-        const h = Number(hEl.value);
-        this.getEl('ok-l-val').textContent = `${Math.round(l * 100)}%`;
-        this.getEl('ok-c-val').textContent = c.toFixed(2);
-        this.getEl('ok-h-val').textContent = `${Math.round(h)}°`;
-        const hex = oklchToHex(l, c, h);
+      const planeCanvas = this.getEl('oklch-2d-plane') as HTMLCanvasElement;
+      const hueCanvas = this.getEl('oklch-hue-bar') as HTMLCanvasElement;
+      const cursorEl = this.getEl('oklch-cursor');
+      const hueThumb = this.getEl('oklch-hue-thumb');
+      let curOklch = hexToOklch(this.activeColor);
+
+      renderOklch2DPlane(planeCanvas, curOklch.h);
+      renderOklchHueStrip(hueCanvas);
+
+      const updateOklchReadout = () => {
+        const hex = oklchToHex(curOklch.l, curOklch.c, curOklch.h);
         this.applyColor(hex, false);
         this.updateLiveColorHeader();
+        const lv = document.getElementById('ok-l-val');
+        const cv = document.getElementById('ok-c-val');
+        const hv = document.getElementById('ok-h-val');
+        if (lv) lv.textContent = `${Math.round(curOklch.l * 100)}%`;
+        if (cv) cv.textContent = curOklch.c.toFixed(2);
+        if (hv) hv.textContent = `${Math.round(curOklch.h)}°`;
       };
-      lEl.addEventListener('input', syncOklch);
-      cEl.addEventListener('input', syncOklch);
-      hEl.addEventListener('input', syncOklch);
+
+      const pickPlane = (clientX: number, clientY: number) => {
+        const r = planeCanvas.getBoundingClientRect();
+        const nx = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+        const ny = Math.max(0, Math.min(1, (clientY - r.top) / r.height));
+        curOklch = { ...curOklch, c: nx * 0.34, l: 0.97 - ny * 0.9 };
+        cursorEl.style.left = `${Math.max(4, Math.min(96, nx * 100))}%`;
+        cursorEl.style.top = `${Math.max(4, Math.min(96, ny * 100))}%`;
+        updateOklchReadout();
+      };
+
+      const pickHue = (clientX: number) => {
+        const r = hueCanvas.getBoundingClientRect();
+        const nx = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+        curOklch = { ...curOklch, h: nx * 360 };
+        hueThumb.style.left = `${Math.max(2, Math.min(98, nx * 100))}%`;
+        renderOklch2DPlane(planeCanvas, curOklch.h);
+        updateOklchReadout();
+      };
+
+      const bindDrag = (el: HTMLElement, fn: (x: number, y: number) => void) => {
+        let down = false;
+        el.addEventListener('pointerdown', (e) => {
+          down = true;
+          el.setPointerCapture(e.pointerId);
+          fn(e.clientX, e.clientY);
+        });
+        el.addEventListener('pointermove', (e) => {
+          if (down) fn(e.clientX, e.clientY);
+        });
+        const up = () => {
+          if (down) {
+            down = false;
+            this.applyColor(this.activeColor, true);
+          }
+        };
+        el.addEventListener('pointerup', up);
+        el.addEventListener('pointercancel', up);
+      };
+      bindDrag(planeCanvas, pickPlane);
+      bindDrag(hueCanvas, (x) => pickHue(x));
     } else if (this.colorTab === 'harmony') {
+      const hCanvas = this.getEl('harmony-wheel-canvas') as HTMLCanvasElement;
+      renderHarmonyWheelCanvas(hCanvas, this.activeColor, this.harmonyMode);
       this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-hmode]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this.harmonyMode = btn.dataset.hmode as HarmonyKind;
@@ -1583,6 +1636,9 @@ export class SketchApp {
   }
 
   private applyColor(hex: string, recordRecent = true): void {
+    if (recordRecent && hex.toLowerCase() !== this.activeColor.toLowerCase()) {
+      this.prevColor = this.activeColor;
+    }
     this.activeColor = hex;
     this.getEl('color-dot').style.background = hex;
     if (recordRecent) {

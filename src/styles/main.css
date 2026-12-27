@@ -890,16 +890,16 @@ body.right-handed .pc-drag-card {
 
 .xfer-card {
   width: 100%;
-  max-width: 390px;
-  background: var(--pc-capsule);
-  border: 1px solid var(--pc-capsule-edge);
-  border-radius: 20px;
+  max-width: 400px;
+  background: var(--pc-sheet);
+  border: 0.5px solid var(--pc-capsule-edge);
+  border-radius: 26px;
   padding: 18px;
-  color: var(--pc-glyph);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+  color: var(--pc-title);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.52);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .xfer-header {
@@ -1209,16 +1209,21 @@ body.right-handed .pc-drag-card {
   gap: 3px;
   padding: 10px 6px;
   border-radius: 14px;
-  border: 1.5px solid var(--pc-capsule-edge);
-  background: var(--pc-capsule-well);
-  color: var(--pc-glyph);
+  border: 1px solid transparent;
+  background: var(--pc-row);
+  color: var(--pc-title);
   cursor: pointer;
   text-align: center;
 }
 
 .nc-mode-btn.active {
   border-color: var(--pc-accent);
-  background: rgba(0, 118, 253, 0.16);
+  background: var(--pc-accent);
+  color: #ffffff;
+}
+
+.nc-mode-btn.active .nc-mode-desc {
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .nc-mode-icon {
@@ -1248,10 +1253,10 @@ body.right-handed .pc-drag-card {
 .nc-input {
   width: 100%;
   height: 38px;
-  border-radius: 10px;
-  border: 1px solid var(--pc-capsule-edge);
-  background: var(--pc-capsule-well);
-  color: var(--pc-glyph);
+  border-radius: 12px;
+  border: none;
+  background: var(--pc-field);
+  color: var(--pc-title);
   padding: 0 10px;
   font-size: 13px;
 }
@@ -1552,4 +1557,82 @@ body.right-handed .pc-drag-card {
 .clr-world-sub {
   font-size: 9.5px;
   color: var(--pc-gallery-name);
+}
+
+/* 2026 Interactive OKLCH 2D Plane & Split Before/After Pill */
+.clr-split-pill {
+  display: flex;
+  width: 52px;
+  height: 34px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1.5px solid var(--pc-capsule-edge);
+  flex-shrink: 0;
+}
+
+.clr-split-half {
+  flex: 1;
+  height: 100%;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.oklch-plane-wrap {
+  position: relative;
+  width: 100%;
+  height: 132px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--pc-capsule-edge);
+  touch-action: none;
+}
+
+#oklch-2d-plane {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+
+.oklch-cursor {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  margin-top: -8px;
+  border-radius: 50%;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+.oklch-hue-wrap {
+  position: relative;
+  width: 100%;
+  height: 18px;
+  margin-top: 8px;
+  border-radius: 999px;
+  overflow: visible;
+  touch-action: none;
+}
+
+#oklch-hue-bar {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  display: block;
+  cursor: pointer;
+}
+
+.oklch-hue-thumb {
+  position: absolute;
+  top: -2px;
+  width: 10px;
+  height: 22px;
+  margin-left: -5px;
+  border-radius: 5px;
+  background: #ffffff;
+  border: 1.5px solid rgba(0, 0, 0, 0.6);
+  pointer-events: none;
 }
