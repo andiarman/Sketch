@@ -1102,7 +1102,6 @@ export class SketchApp {
   }
 
   private closeSheet(): void {
-    if (!this.activeSheet) return;
     this.activeSheet = null;
     this.sheetBackdropEl.classList.remove('open');
   }
@@ -2589,6 +2588,8 @@ export class SketchApp {
     const layer = this.layers.layers[idx];
     if (!layer) return;
     this.stopAnimationPlayback();
+    this.activeSheet = 'actions';
+    this.sheetPanelEl.classList.remove('colours-sheet');
     this.sheetBackdropEl.classList.add('open');
     const hold = layer.frameHold ?? 1;
     const role: AnimFrameRole = layer.animRole ?? 'frame';
@@ -2674,6 +2675,8 @@ export class SketchApp {
 
   private openAnimSettingsSheet(): void {
     this.stopAnimationPlayback();
+    this.activeSheet = 'actions';
+    this.sheetPanelEl.classList.remove('colours-sheet');
     this.sheetBackdropEl.classList.add('open');
     this.sheetPanelEl.innerHTML = `
       <div class="sheet-grabber"></div>
