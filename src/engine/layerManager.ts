@@ -28,6 +28,16 @@ interface HistoryEntry {
   vectorsAfter?: VectorStrokeItem[];
 }
 
+interface LayerCacheEntry {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  version: number;
+  transformKey: string;
+  scale: number;
+  tx: number;
+  ty: number;
+}
+
 export function tileKey(tx: number, ty: number): string {
   return `${tx},${ty}`;
 }
@@ -53,6 +63,8 @@ export class LayerManager {
   private layerBufCtx: CanvasRenderingContext2D;
   private clipBaseBuf: HTMLCanvasElement;
   private clipBaseCtx: CanvasRenderingContext2D;
+  private layerCaches = new Map<string, LayerCacheEntry>();
+  private layerVersions = new Map<string, number>();
 
   constructor(viewW: number, viewH: number) {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -83,6 +95,20 @@ export class LayerManager {
     this.layerBuf.height = Math.round(viewH * this.dpr);
     this.clipBaseBuf.width = this.layerBuf.width;
     this.clipBaseBuf.height = this.layerBuf.height;
+    this.layerCaches.clear();
+  }
+
+  invalidateLayerCache(layerId?: string): void {
+    if (!layerId) {
+      this.layerCaches.clear();
+      return;
+    }
+    const next = (this.layerVersions.get(layerId) ?? 0) + 1;
+    this.layerVersions.set(layerId, next);
+  }
+
+  private getTransformKey(t: CanvasTransform): string {
+    return `${t.scale.toFixed(4)}:${t.tx.toFixed(1)}:${t.ty.toFixed(1)}`;
   }
 
   createTileCanvas(): HTMLCanvasElement {
@@ -227,15 +253,22 @@ export class LayerManager {
   }
 
   toggleAlphaLock(index: number): void {
-    if (this.layers[index]) this.layers[index].alphaLock = !this.layers[index].alphaLock;
+    if (this.layers[index]) {
+      this.layers[index].alphaLock = !this.layers[index].alphaLock;
+      this.invalidateLayerCache(this.layers[index].id);
+    }
   }
 
-  private pushHistory(entry: HistoryEntry): void {
+  private pushHistory(entry: HistoryEntry, skipInvalidate = false): void {
     this.undoStack.push(entry);
     if (this.undoStack.length > MAX_UNDO_STEPS) {
       this.undoStack.shift();
     }
     this.redoStack = [];
+    if (!skipInvalidate) {
+      const layer = this.layers[entry.layerIndex];
+      if (layer) this.invalidateLayerCache(layer.id);
+    }
   }
 
   canUndo(): boolean {
@@ -265,6 +298,7 @@ export class LayerManager {
       }
     }
     this.redoStack.push(entry);
+    this.invalidateLayerCache(layer.id);
     return true;
   }
 
@@ -287,24 +321,62 @@ export class LayerManager {
       }
     }
     this.undoStack.push(entry);
+    this.invalidateLayerCache(layer.id);
     return true;
   }
 
   /**
    * Menambahkan stroke/teks vektor beresolusi tak terbatas (0 pixelation pada zoom berapapun).
+   * Jika cache bitmap layer cocok dengan transform saat ini, gambar HANYA stroke baru (O(1)).
    */
-  addVectorItems(items: VectorStrokeItem[]): void {
+  addVectorItems(items: VectorStrokeItem[], transform?: CanvasTransform): void {
     const layer = this.getActiveLayer();
     const vectorsBefore = [...layer.vectors];
     for (const it of items) {
       layer.vectors.push(it);
     }
-    this.pushHistory({
-      layerIndex: this.activeIndex,
-      patches: [],
-      vectorsBefore,
-      vectorsAfter: [...layer.vectors]
-    });
+    this.pushHistory(
+      {
+        layerIndex: this.activeIndex,
+        patches: [],
+        vectorsBefore,
+        vectorsAfter: [...layer.vectors]
+      },
+      true
+    );
+
+    const curVer = this.layerVersions.get(layer.id) ?? 0;
+    const cache = this.layerCaches.get(layer.id);
+    if (
+      transform &&
+      cache &&
+      cache.version === curVer &&
+      cache.transformKey === this.getTransformKey(transform)
+    ) {
+      const cCtx = cache.ctx;
+      cCtx.save();
+      cCtx.setTransform(
+        transform.scale * this.dpr,
+        0,
+        0,
+        transform.scale * this.dpr,
+        transform.tx * this.dpr,
+        transform.ty * this.dpr
+      );
+      const viewBounds: VectorBBox = {
+        minX: -transform.tx / transform.scale,
+        minY: -transform.ty / transform.scale,
+        maxX: (this.viewW - transform.tx) / transform.scale,
+        maxY: (this.viewH - transform.ty) / transform.scale
+      };
+      this.renderVectorsToContext(cCtx, items, viewBounds, layer.alphaLock);
+      cCtx.restore();
+      const nextVer = curVer + 1;
+      this.layerVersions.set(layer.id, nextVer);
+      cache.version = nextVer;
+    } else {
+      this.invalidateLayerCache(layer.id);
+    }
   }
 
   drawToActiveLayer(bbox: VectorBBox, drawFn: (ctx: CanvasRenderingContext2D) => void): void {
@@ -653,13 +725,15 @@ export class LayerManager {
   }
 
   /**
-   * Merender seluruh layer (vektor + tile) pada resolusi layar tepat saat ini -> 0 pixelation!
+   * Merender seluruh layer (vektor + tile) dengan per-layer offscreen cache O(1)
+   * dan mode fastNav (blit cache saat pan/zoom agar 120fps tanpa lag).
    */
   compositeViewport(
     targetCtx: CanvasRenderingContext2D,
     transform: CanvasTransform,
     viewW: number,
-    viewH: number
+    viewH: number,
+    fastNav = false
   ): void {
     targetCtx.save();
     targetCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -676,6 +750,7 @@ export class LayerManager {
     const tx1 = Math.floor(worldRight / TILE_SIZE);
     const ty0 = Math.floor(worldTop / TILE_SIZE);
     const ty1 = Math.floor(worldBottom / TILE_SIZE);
+    const curKey = this.getTransformKey(transform);
 
     let hasClipBase = false;
     for (let idx = 0; idx < this.layers.length; idx++) {
@@ -686,51 +761,106 @@ export class LayerManager {
         continue;
       }
 
-      const bCtx = this.layerBufCtx;
-      bCtx.save();
-      bCtx.setTransform(1, 0, 0, 1, 0, 0);
-      bCtx.clearRect(0, 0, this.layerBuf.width, this.layerBuf.height);
-      bCtx.imageSmoothingEnabled = true;
-      bCtx.imageSmoothingQuality = 'high';
-      bCtx.setTransform(
-        transform.scale * this.dpr,
-        0,
-        0,
-        transform.scale * this.dpr,
-        transform.tx * this.dpr,
-        transform.ty * this.dpr
-      );
-
-      for (let tx = tx0; tx <= tx1; tx++) {
-        for (let ty = ty0; ty <= ty1; ty++) {
-          const tile = layer.tiles.get(tileKey(tx, ty));
-          if (tile) {
-            bCtx.drawImage(tile, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
-          }
+      const curVer = this.layerVersions.get(layer.id) ?? 0;
+      let cache = this.layerCaches.get(layer.id);
+      if (!cache) {
+        const c = document.createElement('canvas');
+        c.width = this.layerBuf.width;
+        c.height = this.layerBuf.height;
+        const cCtx = c.getContext('2d');
+        if (cCtx) {
+          cache = {
+            canvas: c,
+            ctx: cCtx,
+            version: -1,
+            transformKey: '',
+            scale: transform.scale,
+            tx: transform.tx,
+            ty: transform.ty
+          };
+          this.layerCaches.set(layer.id, cache);
         }
       }
 
-      this.renderVectorsToContext(bCtx, layer.vectors, viewBounds, layer.alphaLock);
-      bCtx.restore();
+      let layerSource: HTMLCanvasElement = this.layerBuf;
 
-      if (layer.clippingMask && hasClipBase) {
+      if (cache && cache.version === curVer && cache.transformKey === curKey) {
+        layerSource = cache.canvas;
+      } else if (fastNav && cache && cache.version === curVer && cache.transformKey !== '') {
+        // Fast pan/zoom blit: transform cached layer bitmap in O(1) without re-rasterizing vectors
+        const bCtx = this.layerBufCtx;
         bCtx.save();
         bCtx.setTransform(1, 0, 0, 1, 0, 0);
+        bCtx.clearRect(0, 0, this.layerBuf.width, this.layerBuf.height);
+        const relScale = transform.scale / cache.scale;
+        const relTx = (transform.tx - cache.tx * relScale) * this.dpr;
+        const relTy = (transform.ty - cache.ty * relScale) * this.dpr;
+        bCtx.setTransform(relScale, 0, 0, relScale, relTx, relTy);
+        bCtx.drawImage(cache.canvas, 0, 0);
+        bCtx.restore();
+        layerSource = this.layerBuf;
+      } else {
+        const drawTarget = cache ? cache.ctx : this.layerBufCtx;
+        const drawW = cache ? cache.canvas.width : this.layerBuf.width;
+        const drawH = cache ? cache.canvas.height : this.layerBuf.height;
+        drawTarget.save();
+        drawTarget.setTransform(1, 0, 0, 1, 0, 0);
+        drawTarget.clearRect(0, 0, drawW, drawH);
+        drawTarget.imageSmoothingEnabled = true;
+        drawTarget.imageSmoothingQuality = 'high';
+        drawTarget.setTransform(
+          transform.scale * this.dpr,
+          0,
+          0,
+          transform.scale * this.dpr,
+          transform.tx * this.dpr,
+          transform.ty * this.dpr
+        );
+
+        for (let tx = tx0; tx <= tx1; tx++) {
+          for (let ty = ty0; ty <= ty1; ty++) {
+            const tile = layer.tiles.get(tileKey(tx, ty));
+            if (tile) {
+              drawTarget.drawImage(tile, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+            }
+          }
+        }
+
+        this.renderVectorsToContext(drawTarget, layer.vectors, viewBounds, layer.alphaLock);
+        drawTarget.restore();
+
+        if (cache) {
+          cache.version = curVer;
+          cache.transformKey = curKey;
+          cache.scale = transform.scale;
+          cache.tx = transform.tx;
+          cache.ty = transform.ty;
+          layerSource = cache.canvas;
+        }
+      }
+
+      if (layer.clippingMask && hasClipBase) {
+        const bCtx = this.layerBufCtx;
+        bCtx.save();
+        bCtx.setTransform(1, 0, 0, 1, 0, 0);
+        bCtx.clearRect(0, 0, this.layerBuf.width, this.layerBuf.height);
+        bCtx.drawImage(layerSource, 0, 0);
         bCtx.globalCompositeOperation = 'destination-in';
         bCtx.drawImage(this.clipBaseBuf, 0, 0);
         bCtx.restore();
+        layerSource = this.layerBuf;
       } else if (!layer.clippingMask) {
         this.clipBaseCtx.save();
         this.clipBaseCtx.setTransform(1, 0, 0, 1, 0, 0);
         this.clipBaseCtx.clearRect(0, 0, this.clipBaseBuf.width, this.clipBaseBuf.height);
-        this.clipBaseCtx.drawImage(this.layerBuf, 0, 0);
+        this.clipBaseCtx.drawImage(layerSource, 0, 0);
         this.clipBaseCtx.restore();
         hasClipBase = true;
       }
 
       targetCtx.globalAlpha = isOnion ? Math.min(0.25, layer.opacity) : layer.opacity;
       targetCtx.globalCompositeOperation = layer.blendMode;
-      targetCtx.drawImage(this.layerBuf, 0, 0);
+      targetCtx.drawImage(layerSource, 0, 0);
     }
     targetCtx.restore();
   }

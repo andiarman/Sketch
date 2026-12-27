@@ -362,8 +362,12 @@ export class SketchApp {
   private applyStageTransform(): void {
     const zoomBtn = document.getElementById('btn-zoom-reset');
     if (zoomBtn) zoomBtn.textContent = `${Math.round(this.transform.scale * 100)}%`;
-    this.compositeAll();
+    this.compositeAll(true);
     this.drawGuidesOverlay();
+    if (this.navCrispTimer) clearTimeout(this.navCrispTimer);
+    this.navCrispTimer = window.setTimeout(() => {
+      this.compositeAll(false);
+    }, 110);
   }
 
   private bindToolbarEvents(): void {
@@ -927,7 +931,7 @@ export class SketchApp {
     });
 
     this.layers.pressureMode = this.thumbSettings.pressureMode;
-    this.layers.addVectorItems(vectorItems);
+    this.layers.addVectorItems(vectorItems, this.transform);
 
     this.recordedStrokes.push({
       brushId: this.activeBrushId,
@@ -1029,8 +1033,10 @@ export class SketchApp {
     this.showToast(`Eyedropper: ${hex.toUpperCase()}`);
   }
 
-  private compositeAll(): void {
-    this.layers.compositeViewport(this.displayCtx, this.transform, this.logicalW, this.logicalH);
+  private navCrispTimer: number | null = null;
+
+  private compositeAll(fastNav = false): void {
+    this.layers.compositeViewport(this.displayCtx, this.transform, this.logicalW, this.logicalH, fastNav);
   }
 
   private performUndo(): void {
