@@ -94,6 +94,16 @@ export interface SerializedLayer {
   tiles: SerializedTile[];
 }
 
+export interface CollabMeta {
+  isShared: boolean;
+  role: 'host' | 'guest';
+  roomCode: string;
+  hasPassword: boolean;
+  passwordHash?: string;
+  maxLayersPerGuest: number;
+  maxCollaborators: number;
+}
+
 export interface SavedSketchPayload {
   id: string;
   title: string;
@@ -105,6 +115,7 @@ export interface SavedSketchPayload {
   canvasHeight?: number;
   fps?: number;
   animPlayMode?: AnimPlayMode;
+  collabMeta?: CollabMeta;
   thumbnailBlob?: Blob;
   layers: SerializedLayer[];
 }

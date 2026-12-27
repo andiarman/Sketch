@@ -8430,6 +8430,17 @@ function finStroke(){
   if(strokePr)s.pr=strokePr;
   g.matrixAutoUpdate=false;g.updateMatrix();
   scene.add(g);strokes.push(s);
+  try{
+    if(window.parent&&window.parent!==window){
+      window.parent.postMessage({
+        type:'spetch3d-stroke',
+        payload:{
+          pts:pts.map(function(p){return [p.x,p.y,p.z];}),
+          color:curColor,sz:brushSz,op:brushOp,flat:flatBrush,layer:activeLayer
+        }
+      },'*');
+    }
+  }catch(e){}
   // New stroke needs depth color assigned — mark it dirty so updateDepth picks it up next frame
   s._depthKey='';
   if(symEnabled){
@@ -30690,6 +30701,23 @@ animate();
 
   q('pc3d-back').addEventListener('click', function() {
     window.parent.postMessage({ type: 'sketch3d-back' }, '*');
+  });
+  window.addEventListener('message', function(ev) {
+    if (!ev.data || ev.data.type !== 'spetch3d-remote-stroke' || !ev.data.payload) return;
+    try {
+      var d = ev.data.payload;
+      if (!d.pts || d.pts.length < 2 || typeof THREE === 'undefined' || typeof buildTube !== 'function') return;
+      var rPts = d.pts.map(function(a) { return new THREE.Vector3(a[0], a[1], a[2]); });
+      var rVels = typeof computeVels === 'function' ? computeVels(rPts) : rPts.map(function() { return 0.5; });
+      var g = new THREE.Group();
+      var tube = buildTube(rPts, rVels, d.color || '#000000', d.sz || 1, d.op || 1, !!d.flat, undefined, false, false, null);
+      if (tube) g.add(tube);
+      g.matrixAutoUpdate = false;
+      g.updateMatrix();
+      scene.add(g);
+      strokes.push({ pts: rPts, vels: rVels, color: d.color || '#000000', sz: d.sz || 1, op: d.op || 1, flat: !!d.flat, vt: false, layer: d.layer || 0, mesh: g, _depthKey: '' });
+      if (typeof markDirty === 'function') markDirty();
+    } catch (e) {}
   });
   q('pc3d-undo').addEventListener('click', function() {
     var b = q('tc-undo'); if (b) b.click();

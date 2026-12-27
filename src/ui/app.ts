@@ -35,8 +35,19 @@ import {
   deleteSketchFromDB,
   listSketchesFromDB,
   loadSketchFromDB,
-  saveSketchToDB
+  saveSketchToDB,
+  type CollabMeta
 } from '../engine/storage';
+import {
+  CollabSession,
+  MAX_SAFE_COLLABORATORS,
+  generateRoomCode,
+  hashRoomPassword,
+  type CollabPeerInfo,
+  type CollabSnapshot,
+  type CollabStrokePacket,
+  type QuotaRequestItem
+} from '../engine/collab';
 import {
   connectAndReceiveProject,
   exportSketchPackBlob,
@@ -138,6 +149,11 @@ export class SketchApp {
   private activeBrushSetName = 'Pencils';
   private brushSearchQuery = '';
   private clusterExpanded = true;
+  private galleryFilter: 'all' | 'mine' | 'shared' = 'all';
+  private collabMeta: CollabMeta | null = null;
+  private collabSession: CollabSession | null = null;
+  private collabPeers: CollabPeerInfo[] = [];
+  private pendingQuotaRequests: QuotaRequestItem[] = [];
 
   private selectionRect: { x: number; y: number; w: number; h: number } | null = null;
   private guideMode: GuideMode = 'none';
@@ -333,6 +349,9 @@ export class SketchApp {
 
       <!-- 3D Sketch Workspace (Spetchpad) -->
       <div class="sketch3d-workspace" id="sketch3d-workspace"></div>
+
+      <!-- Real-Time Collab HUD Pill -->
+      <div class="collab-hud ui-chrome" id="collab-hud"></div>
     `;
 
     this.viewportEl = this.getEl('viewport');
@@ -1046,6 +1065,24 @@ export class SketchApp {
     });
 
     this.rawStroke = [];
+    if (this.collabSession) {
+      this.collabSession.sendEvent({
+        type: 'stroke',
+        packet: {
+          layerIndex: this.layers.activeIndex,
+          brushId: this.activeBrushId,
+          color: drawColor,
+          size: preset.size,
+          opacity: this.brushOpacity,
+          thinning: preset.thinning,
+          streamline: preset.streamline,
+          taper: preset.taperEnd,
+          isEraser: Boolean(preset.isEraser),
+          flowerUrl: preset.isFlower ? this.activeFlowerUrl : undefined,
+          rawStroke: symStrokes[0] ?? []
+        } satisfies CollabStrokePacket
+      });
+    }
     this.compositeAll();
     this.updateTopBarState();
     this.updateActiveFrameThumbnail();
@@ -1869,7 +1906,22 @@ export class SketchApp {
       }
     });
     this.getEl('btn-add-layer').addEventListener('click', () => {
-      this.layers.addLayer();
+      if (this.collabSession && this.collabSession.role === 'guest') {
+        if (this.collabSession.myLayersUsed >= this.collabSession.myLayerQuota) {
+          this.openRequestMoreLayersModal();
+          return;
+        }
+        this.collabSession.myLayersUsed += 1;
+        const layerName = `${this.collabSession.myName} L${this.collabSession.myLayersUsed}`;
+        this.layers.addLayer(layerName);
+        this.collabSession.sendEvent({ type: 'layer-add', name: layerName, ownerId: this.collabSession.myId });
+      } else {
+        this.layers.addLayer();
+        if (this.collabSession) {
+          const addedName = this.layers.layers[this.layers.activeIndex]?.name || 'Layer';
+          this.collabSession.sendEvent({ type: 'layer-add', name: addedName, ownerId: this.collabSession.myId });
+        }
+      }
       this.updateTopBarState();
       this.renderLayersSheet();
     });
@@ -2313,8 +2365,15 @@ export class SketchApp {
     }
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
     const list = await listSketchesFromDB();
+    const filteredList = list.filter((item) => {
+      const isShared = Boolean(item.collabMeta?.isShared);
+      if (this.galleryFilter === 'mine') return !isShared;
+      if (this.galleryFilter === 'shared') return isShared;
+      return true;
+    });
+
     const cardsHtml = await Promise.all(
-      list.map(async (item) => {
+      filteredList.map(async (item) => {
         const thumbUrl = item.thumbnailBlob ? URL.createObjectURL(item.thumbnailBlob) : '';
         const modeTag =
           item.canvasMode === 'sketch3d'
@@ -2324,10 +2383,14 @@ export class SketchApp {
               : item.canvasMode === 'fixed' && item.canvasWidth && item.canvasHeight
                 ? `${pcSvg('canvas', 12)} ${item.canvasWidth}×${item.canvasHeight}`
                 : `${pcSvg('infinity', 12)} ${item.layers.length} layers`;
+        const collabTag = item.collabMeta?.isShared
+          ? `<span class="gal-collab-badge">${pcSvg('users', 10)} ${item.collabMeta.role === 'host' ? 'Host' : 'Bersama'}${item.collabMeta.hasPassword ? ` ${pcSvg('lock', 10)}` : ''}</span>`
+          : '';
         return `
           <div class="gallery-card" data-open-id="${item.id}">
             <div class="gallery-thumb">
               ${thumbUrl ? `<img src="${thumbUrl}" alt="${item.title}" />` : '<span style="color:#999;font-size:12px">Empty</span>'}
+              ${collabTag}
             </div>
             <div class="gallery-name">${item.title}</div>
             <div class="gallery-meta">${modeTag}</div>
@@ -2340,14 +2403,30 @@ export class SketchApp {
       <div class="gallery-header">
         <div class="gallery-wordmark">Sketch</div>
         <div style="display:flex;gap:8px;align-items:center">
+          <button class="pc-pill-btn" id="gal-join-collab" title="Gabung Artboard Bersama" style="height:34px;padding:0 12px;font-size:12px">${pcSvg('users', 14)} Gabung</button>
           <button class="pc-round-btn" id="gal-new" title="New Canvas">${pcSvg('plus', 16)}</button>
           <button class="pc-round-btn" id="gal-close" title="Back">${pcSvg('close', 16)}</button>
         </div>
       </div>
-      <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div id="gal-empty-state" style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px;cursor:pointer">Belum ada karya. Tekan <b>+</b> untuk menggambar, atau klik & tahan di sini untuk menerima canvas.</div>'}</div>
+      <div class="gal-filter-bar">
+        <button class="gal-filter-btn ${this.galleryFilter === 'all' ? 'active' : ''}" data-gfilter="all">Semua (${list.length})</button>
+        <button class="gal-filter-btn ${this.galleryFilter === 'mine' ? 'active' : ''}" data-gfilter="mine">Punya Saya</button>
+        <button class="gal-filter-btn ${this.galleryFilter === 'shared' ? 'active' : ''}" data-gfilter="shared">${pcSvg('users', 12)} Artboard Bersama</button>
+      </div>
+      <div class="gallery-grid">${cardsHtml.length > 0 ? cardsHtml.join('') : '<div id="gal-empty-state" style="grid-column:span 2;text-align:center;color:var(--pc-gallery-name);padding:40px 16px;cursor:pointer">Belum ada karya di filter ini. Tekan <b>+</b> untuk membuat, atau <b>Gabung</b> untuk masuk artboard bersama.</div>'}</div>
       <div class="xfer-modal-backdrop" id="xfer-modal"></div>
     `;
     this.galleryScreenEl.classList.add('open');
+
+    this.galleryScreenEl.querySelectorAll<HTMLButtonElement>('[data-gfilter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.galleryFilter = btn.dataset.gfilter as 'all' | 'mine' | 'shared';
+        void this.openGalleryScreen(false);
+      });
+    });
+    this.getEl('gal-join-collab').addEventListener('click', () => {
+      this.openJoinCollabModal();
+    });
 
     this.getEl('gal-close').addEventListener('click', () => {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#canvas=${encodeURIComponent(this.currentProjectId)}`);
@@ -2549,6 +2628,29 @@ export class SketchApp {
           </select>
         </div>
 
+        <div class="nc-collab-box">
+          <label class="nc-collab-toggle">
+            <span style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px">${pcSvg('users', 15)} Artboard Bersama (Real-Time)</span>
+            <input type="checkbox" id="nc-collab-chk" />
+          </label>
+          <div id="nc-collab-opts" style="display:none;flex-direction:column;gap:8px;margin-top:8px">
+            <div>
+              <label class="nc-label">Kunci Password (opsional, kosongkan jika bebas)</label>
+              <input type="password" id="nc-collab-pw" placeholder="Masukkan password ruang..." class="nc-input" />
+            </div>
+            <div class="nc-dim-row">
+              <div>
+                <label class="nc-label">Batas Layer / Orang</label>
+                <input type="number" id="nc-collab-lmax" min="1" max="20" value="2" class="nc-input" />
+              </div>
+              <div>
+                <label class="nc-label">Maks Kolaborator (Anti-Lag)</label>
+                <input type="number" id="nc-collab-pmax" min="2" max="${MAX_SAFE_COLLABORATORS}" value="${MAX_SAFE_COLLABORATORS}" class="nc-input" />
+              </div>
+            </div>
+          </div>
+        </div>
+
         <button class="pc-pill-btn xfer-primary-btn" id="nc-create" style="width:100%;justify-content:center;height:44px">
           ${pcSvg('plus', 16)} Buat Kanvas
         </button>
@@ -2562,6 +2664,14 @@ export class SketchApp {
     const wEl = document.getElementById('nc-w') as HTMLInputElement;
     const hEl = document.getElementById('nc-h') as HTMLInputElement;
     const fpsEl = document.getElementById('nc-fps') as HTMLSelectElement;
+    const collabChk = document.getElementById('nc-collab-chk') as HTMLInputElement;
+    const collabOpts = document.getElementById('nc-collab-opts')!;
+    const collabPwEl = document.getElementById('nc-collab-pw') as HTMLInputElement;
+    const collabLMaxEl = document.getElementById('nc-collab-lmax') as HTMLInputElement;
+    const collabPMaxEl = document.getElementById('nc-collab-pmax') as HTMLInputElement;
+    collabChk.addEventListener('change', () => {
+      collabOpts.style.display = collabChk.checked ? 'flex' : 'none';
+    });
 
     modal.querySelectorAll<HTMLButtonElement>('[data-nc-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2587,8 +2697,28 @@ export class SketchApp {
     hEl.addEventListener('input', markCustom);
 
     document.getElementById('nc-close')?.addEventListener('click', close);
-    document.getElementById('nc-create')?.addEventListener('click', () => {
+    document.getElementById('nc-create')?.addEventListener('click', async () => {
       this.stopAnimationPlayback();
+      this.stopCollabSession();
+      const isCollab = collabChk.checked;
+      const roomCode = isCollab ? generateRoomCode() : '';
+      const rawPw = collabPwEl.value.trim();
+      const passwordHash = isCollab && rawPw ? await hashRoomPassword(rawPw) : '';
+      const maxLayersPerGuest = Math.max(1, Math.min(20, Number(collabLMaxEl.value) || 2));
+      const maxCollaborators = Math.max(2, Math.min(MAX_SAFE_COLLABORATORS, Number(collabPMaxEl.value) || MAX_SAFE_COLLABORATORS));
+
+      this.collabMeta = isCollab
+        ? {
+            isShared: true,
+            role: 'host',
+            roomCode,
+            hasPassword: Boolean(passwordHash),
+            passwordHash,
+            maxLayersPerGuest,
+            maxCollaborators
+          }
+        : null;
+
       this.currentProjectId = `artwork-${Date.now()}`;
       this.currentProjectTitle =
         selectedMode === 'sketch3d'
@@ -2613,6 +2743,7 @@ export class SketchApp {
         this.galleryScreenEl.classList.remove('open');
         void this.persistNow();
         this.openSketch3DWorkspace(true);
+        if (this.collabMeta) this.startHostCollab(this.collabMeta);
         return;
       }
 
@@ -2645,6 +2776,8 @@ export class SketchApp {
       this.updateTopBarState();
       this.renderAnimTimelineBar();
       this.galleryScreenEl.classList.remove('open');
+      this.scheduleAutoSave();
+      if (this.collabMeta) this.startHostCollab(this.collabMeta);
       this.showToast(`Created ${this.currentProjectTitle}`);
     });
   }
@@ -3511,6 +3644,7 @@ export class SketchApp {
         canvasHeight: this.layers.canvasHeight,
         fps: this.animationFps,
         animPlayMode: this.animPlayMode,
+        collabMeta: this.collabMeta ?? undefined,
         thumbnailBlob: thumbBlob,
         layers: serialized
       });
@@ -3531,6 +3665,12 @@ export class SketchApp {
       this.layers.canvasHeight = saved.canvasHeight ?? 0;
       this.animationFps = saved.fps ?? 8;
       this.animPlayMode = saved.animPlayMode ?? 'loop';
+      this.collabMeta = saved.collabMeta ?? null;
+      if (this.collabMeta?.isShared && this.collabMeta.role === 'host') {
+        this.startHostCollab(this.collabMeta);
+      } else {
+        this.updateCollabHud();
+      }
       if (this.layers.canvasMode === 'sketch3d') {
         this.openSketch3DWorkspace();
         return;
@@ -3611,13 +3751,438 @@ export class SketchApp {
     ws.classList.add('open');
     ws.innerHTML = `<iframe class="sketch3d-frame" src="./spetchpad/index.html?theme=${theme}&fresh=${fresh ? '1' : '0'}" allow="fullscreen"></iframe>`;
     const onMsg = (ev: MessageEvent) => {
-      if (ev.data && ev.data.type === 'sketch3d-back') {
+      if (!ev.data) return;
+      if (ev.data.type === 'sketch3d-back') {
         window.removeEventListener('message', onMsg);
         this.closeSketch3DWorkspace();
         void this.openGalleryScreen(false);
+      } else if (ev.data.type === 'spetch3d-stroke' && this.collabSession) {
+        this.collabSession.sendEvent({ type: '3d-stroke', payload: ev.data.payload });
       }
     };
     window.addEventListener('message', onMsg);
+  }
+
+  private createCollabCallbacks() {
+    return {
+      onStatus: (msg: string) => {
+        this.showToast(msg);
+        this.updateCollabHud();
+      },
+      onPeersChanged: (peers: CollabPeerInfo[]) => {
+        this.collabPeers = peers;
+        this.updateCollabHud();
+      },
+      onRemoteStroke: (_fromId: string, pkt: CollabStrokePacket) => {
+        this.applyRemoteStroke(pkt);
+      },
+      onRemoteFill: (_fromId: string, layerIndex: number, x: number, y: number, color: string) => {
+        const prev = this.layers.activeIndex;
+        if (layerIndex >= 0 && layerIndex < this.layers.layers.length) {
+          this.layers.activeIndex = layerIndex;
+        }
+        this.layers.floodFillAt(x, y, color);
+        this.layers.activeIndex = prev;
+        this.compositeAll();
+        this.scheduleAutoSave();
+      },
+      onRemoteLayerAdd: (_fromId: string, name: string) => {
+        const prev = this.layers.activeIndex;
+        this.layers.addLayer(name);
+        this.layers.activeIndex = prev;
+        this.updateTopBarState();
+        this.scheduleAutoSave();
+      },
+      onRemoteLayerClear: (_fromId: string, layerIndex: number) => {
+        const prev = this.layers.activeIndex;
+        if (layerIndex >= 0 && layerIndex < this.layers.layers.length) {
+          this.layers.activeIndex = layerIndex;
+          this.layers.clearActiveLayer();
+        }
+        this.layers.activeIndex = prev;
+        this.compositeAll();
+      },
+      onRemote3DSync: (_fromId: string, payload: unknown) => {
+        const frame = document.querySelector<HTMLIFrameElement>('.sketch3d-frame');
+        frame?.contentWindow?.postMessage({ type: 'spetch3d-remote-stroke', payload }, '*');
+      },
+      onQuotaRequest: (req: QuotaRequestItem) => {
+        this.pendingQuotaRequests.push(req);
+        this.updateCollabHud();
+        this.showToast(`${req.guestName} meminta izin maks ${req.requestedMax} layer`);
+      },
+      onQuotaResult: (approved: boolean, newMax: number) => {
+        this.showToast(approved ? `Izin disetujui! Batas layer Anda sekarang: ${newMax}` : `Permintaan layer ditolak (batas: ${newMax})`);
+        this.updateCollabHud();
+      },
+      onError: (msg: string) => {
+        this.showToast(msg);
+      }
+    };
+  }
+
+  private async buildCollabSnapshot(): Promise<CollabSnapshot> {
+    const layersOut = await Promise.all(
+      this.layers.layers.map(async (layer) => {
+        const c = document.createElement('canvas');
+        const w = this.layers.canvasWidth || this.logicalW;
+        const h = this.layers.canvasHeight || this.logicalH;
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        if (ctx) {
+          for (const [key, tile] of layer.tiles.entries()) {
+            const { tx, ty } = parseTileKey(key);
+            ctx.drawImage(tile, tx * 512, ty * 512);
+          }
+        }
+        return {
+          id: layer.id,
+          name: layer.name,
+          opacity: layer.opacity,
+          visible: layer.visible,
+          dataUrl: c.toDataURL('image/png')
+        };
+      })
+    );
+    return {
+      title: this.currentProjectTitle,
+      canvasMode: this.layers.canvasMode,
+      canvasWidth: this.layers.canvasWidth,
+      canvasHeight: this.layers.canvasHeight,
+      fps: this.animationFps,
+      backgroundColor: this.layers.backgroundColor,
+      layers: layersOut
+    };
+  }
+
+  private startHostCollab(meta: CollabMeta): void {
+    this.stopCollabSession();
+    const session = new CollabSession(this.createCollabCallbacks());
+    this.collabSession = session;
+    session.startHost(meta.roomCode, {
+      passwordHash: meta.passwordHash || '',
+      maxLayersPerGuest: meta.maxLayersPerGuest,
+      maxCollaborators: meta.maxCollaborators,
+      getSnapshot: () => this.buildCollabSnapshot()
+    });
+    this.updateCollabHud();
+  }
+
+  private stopCollabSession(): void {
+    if (this.collabSession) {
+      this.collabSession.destroy();
+      this.collabSession = null;
+    }
+    this.collabPeers = [];
+    this.pendingQuotaRequests = [];
+    this.updateCollabHud();
+  }
+
+  private applyRemoteStroke(pkt: CollabStrokePacket): void {
+    if (!pkt.rawStroke || pkt.rawStroke.length === 0) return;
+    while (this.layers.layers.length <= pkt.layerIndex) {
+      this.layers.addLayer();
+    }
+    const prevIdx = this.layers.activeIndex;
+    this.layers.activeIndex = pkt.layerIndex;
+    const basePreset = getBrushPreset(pkt.brushId);
+    const preset = {
+      ...basePreset,
+      size: pkt.size,
+      maxOpacity: pkt.opacity,
+      thinning: pkt.thinning,
+      streamline: pkt.streamline,
+      taperEnd: pkt.taper,
+      isEraser: pkt.isEraser
+    };
+    const pts = pkt.rawStroke;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const pad = Math.max(8, preset.size * 2.5);
+    this.layers.addVectorItems(
+      [{
+        kind: 'stroke',
+        bbox: { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad },
+        preset,
+        color: pkt.color,
+        points: pts,
+        flowerId: pkt.flowerUrl
+      }],
+      this.transform
+    );
+    this.layers.activeIndex = prevIdx;
+    this.compositeAll();
+    this.updateActiveFrameThumbnail();
+    this.scheduleAutoSave();
+  }
+
+  private updateCollabHud(): void {
+    const el = document.getElementById('collab-hud');
+    if (!el) return;
+    if (!this.collabMeta?.isShared || !this.collabSession) {
+      el.classList.remove('open');
+      el.innerHTML = '';
+      return;
+    }
+    const count = this.collabSession.getPeerCount();
+    const reqCount = this.pendingQuotaRequests.length;
+    el.classList.add('open');
+    el.innerHTML = `
+      <button class="collab-hud-btn" id="collab-hud-manage" title="Kelola Artboard Bersama">
+        ${pcSvg('users', 13)}
+        <span>${this.collabMeta.roomCode}</span>
+        <span class="collab-hud-count">${count}/${this.collabMeta.maxCollaborators}</span>
+        ${this.collabMeta.hasPassword ? pcSvg('lock', 11) : ''}
+        ${reqCount > 0 ? `<span class="collab-req-dot">${reqCount}</span>` : ''}
+      </button>
+    `;
+    document.getElementById('collab-hud-manage')?.addEventListener('click', () => {
+      this.openCollabManageModal();
+    });
+  }
+
+  private openJoinCollabModal(): void {
+    const modal = document.getElementById('xfer-modal') as HTMLElement;
+    if (!modal) return;
+    modal.innerHTML = `
+      <div class="xfer-card">
+        <div class="xfer-header">
+          <div>
+            <div class="xfer-title">Gabung Artboard Bersama</div>
+            <div class="xfer-sub">Masukkan kode ruang dari pembuat artboard</div>
+          </div>
+          <button class="pc-round-btn" id="jc-close">${pcSvg('close', 15)}</button>
+        </div>
+        <div>
+          <label class="nc-label">Kode Ruang (6 karakter)</label>
+          <input type="text" id="jc-code" maxlength="6" placeholder="MISAL: A7K9P2" class="nc-input" style="text-transform:uppercase;letter-spacing:2px;font-weight:700" />
+        </div>
+        <div id="jc-pw-wrap" style="display:none">
+          <label class="nc-label">Password Ruang (Terkunci)</label>
+          <input type="password" id="jc-pw" placeholder="Masukkan password..." class="nc-input" />
+        </div>
+        <div id="jc-status" style="font-size:12px;color:var(--pc-secondary-text)"></div>
+        <button class="pc-pill-btn xfer-primary-btn" id="jc-connect" style="width:100%;justify-content:center;height:44px">
+          ${pcSvg('users', 16)} Gabung Sekarang
+        </button>
+      </div>
+    `;
+    modal.classList.add('open');
+    const close = () => {
+      modal.classList.remove('open');
+      modal.innerHTML = '';
+    };
+    document.getElementById('jc-close')?.addEventListener('click', close);
+
+    document.getElementById('jc-connect')?.addEventListener('click', () => {
+      const code = normalizeTransferCode((document.getElementById('jc-code') as HTMLInputElement).value);
+      if (code.length < 6) {
+        this.showToast('Masukkan 6 karakter kode ruang');
+        return;
+      }
+      const statusEl = document.getElementById('jc-status')!;
+      statusEl.textContent = `Menghubungkan ke ${code}...`;
+
+      this.stopCollabSession();
+      const callbacks = {
+        ...this.createCollabCallbacks(),
+        onWelcome: async (snapshot: CollabSnapshot, myQuota: number, peers: CollabPeerInfo[]) => {
+          this.stopAnimationPlayback();
+          this.currentProjectId = `collab-${code}-${Date.now()}`;
+          this.currentProjectTitle = snapshot.title || `Bersama ${code}`;
+          this.collabMeta = {
+            isShared: true,
+            role: 'guest',
+            roomCode: code,
+            hasPassword: Boolean((document.getElementById('jc-pw') as HTMLInputElement)?.value),
+            maxLayersPerGuest: myQuota,
+            maxCollaborators: MAX_SAFE_COLLABORATORS
+          };
+          this.collabPeers = peers;
+          this.layers = new LayerManager(this.logicalW, this.logicalH);
+          this.layers.canvasMode = snapshot.canvasMode;
+          this.layers.canvasWidth = snapshot.canvasWidth;
+          this.layers.canvasHeight = snapshot.canvasHeight;
+          this.layers.backgroundColor = snapshot.backgroundColor || '#ffffff';
+          this.animationFps = snapshot.fps || 8;
+          this.recordedStrokes = [];
+
+          if (snapshot.canvasMode === 'sketch3d') {
+            close();
+            this.galleryScreenEl.classList.remove('open');
+            void this.persistNow();
+            this.openSketch3DWorkspace(true);
+            this.updateCollabHud();
+            return;
+          }
+
+          while (this.layers.layers.length < snapshot.layers.length) {
+            this.layers.addLayer();
+          }
+          for (let i = 0; i < snapshot.layers.length; i++) {
+            const sl = snapshot.layers[i];
+            const target = this.layers.layers[i];
+            target.name = sl.name;
+            target.opacity = sl.opacity;
+            target.visible = sl.visible;
+            if (sl.dataUrl) {
+              const img = new Image();
+              await new Promise<void>((res) => {
+                img.onload = () => res();
+                img.onerror = () => res();
+                img.src = sl.dataUrl!;
+              });
+              const tile = this.layers.createTileCanvas();
+              tile.getContext('2d')?.drawImage(img, 0, 0);
+              target.tiles.set('0,0', tile);
+            }
+          }
+          if (snapshot.canvasMode !== 'infinity' && snapshot.canvasWidth > 0 && snapshot.canvasHeight > 0) {
+            this.transform = this.fitArtboardTransform(snapshot.canvasWidth, snapshot.canvasHeight);
+          } else {
+            this.transform = { scale: 1, tx: 0, ty: 0 };
+          }
+          close();
+          this.galleryScreenEl.classList.remove('open');
+          this.applyStageTransform();
+          this.compositeAll();
+          this.updateTopBarState();
+          this.renderAnimTimelineBar();
+          this.updateCollabHud();
+          void this.persistNow();
+          this.showToast(`Berhasil gabung ruang ${code} (Batas: ${myQuota} layer)`);
+        },
+        onError: (msg: string) => {
+          statusEl.textContent = msg;
+          this.showToast(msg);
+        }
+      };
+
+      const session = new CollabSession(callbacks);
+      this.collabSession = session;
+      session.joinRoom(code, async () => {
+        const pwWrap = document.getElementById('jc-pw-wrap');
+        const pwInput = document.getElementById('jc-pw') as HTMLInputElement;
+        if (pwWrap && pwWrap.style.display === 'none') {
+          pwWrap.style.display = 'block';
+          statusEl.textContent = 'Ruang terkunci. Masukkan password lalu klik Gabung lagi.';
+          return await new Promise<string | null>((resolve) => {
+            const btn = document.getElementById('jc-connect');
+            const handler = () => {
+              btn?.removeEventListener('click', handler);
+              resolve(pwInput?.value || '');
+            };
+            btn?.addEventListener('click', handler, { once: true });
+          });
+        }
+        return pwInput?.value || '';
+      });
+    });
+  }
+
+  private openRequestMoreLayersModal(): void {
+    const quota = this.collabSession?.myLayerQuota ?? 2;
+    const reqMax = window.prompt(
+      `Batas layer Anda saat ini adalah ${quota} layer.\nMasukkan jumlah maksimal layer baru yang ingin diminta ke Pembuat Artboard:`,
+      String(quota + 2)
+    );
+    if (!reqMax) return;
+    const n = Math.max(quota + 1, Math.min(30, Number(reqMax) || quota + 1));
+    this.collabSession?.requestMoreLayers(n);
+    this.showToast(`Permintaan maks ${n} layer dikirim ke pembuat artboard`);
+  }
+
+  private openCollabManageModal(): void {
+    if (!this.collabMeta || !this.collabSession) return;
+    const isHost = this.collabSession.role === 'host';
+    const peersHtml = this.collabPeers
+      .map(
+        (p) => `
+        <div class="setting-row">
+          <span>${p.name} ${p.role === 'host' ? '(Pembuat)' : ''}</span>
+          <span style="color:var(--pc-secondary-text);font-size:12px">${p.role === 'host' ? '∞ layer' : `${p.layersUsed}/${p.layerQuota} layer`}</span>
+        </div>`
+      )
+      .join('');
+
+    const reqHtml = isHost && this.pendingQuotaRequests.length > 0
+      ? this.pendingQuotaRequests
+          .map(
+            (r, idx) => `
+            <div class="setting-row" style="gap:8px;flex-wrap:wrap">
+              <span style="flex:1;min-width:140px"><b>${r.guestName}</b> minta maks <b>${r.requestedMax}</b> layer</span>
+              <input type="number" id="req-max-${idx}" min="1" max="30" value="${r.requestedMax}" style="width:52px;padding:4px;border-radius:6px;border:1px solid var(--pc-capsule-edge);background:var(--pc-field);color:var(--pc-title)" />
+              <button class="pc-action-btn" data-approve-req="${idx}">Izinkan</button>
+              <button class="pc-pill-btn" data-deny-req="${idx}">Tolak</button>
+            </div>`
+          )
+          .join('')
+      : '';
+
+    this.sheetPanelEl.innerHTML = `
+      <div class="sheet-grabber"></div>
+      <div class="sheet-header">
+        <h3 class="sheet-title">Artboard Bersama • ${this.collabMeta.roomCode}</h3>
+        <button class="pc-round-btn" id="close-sheet">${pcSvg('check', 15)}</button>
+      </div>
+      <div class="pc-card-group">
+        <div class="setting-row">
+          <span>Kode Ruang (${this.collabMeta.hasPassword ? 'Terkunci Password' : 'Terbuka'})</span>
+          <button class="pc-action-btn" id="btn-copy-room">${pcSvg('copy', 13)} Salin ${this.collabMeta.roomCode}</button>
+        </div>
+        <div class="setting-row">
+          <span>Status</span>
+          <span>${this.collabSession.getPeerCount()} / ${this.collabMeta.maxCollaborators} orang aktif</span>
+        </div>
+        ${!isHost ? `<div class="setting-row"><span>Batas Layer Anda</span><button class="pc-pill-btn" id="btn-req-quota">Minta Tambah (${this.collabSession.myLayerQuota})</button></div>` : ''}
+      </div>
+      ${reqHtml ? `<div class="pc-card-group"><div style="font-size:12px;font-weight:700;padding:6px 0;color:var(--pc-accent)">Permintaan Izin Layer</div>${reqHtml}</div>` : ''}
+      <div class="pc-card-group">${peersHtml || '<div class="setting-row"><span>Menunggu kolaborator...</span></div>'}</div>
+    `;
+    this.sheetBackdropEl.classList.add('open');
+    this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
+    document.getElementById('btn-copy-room')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(this.collabMeta!.roomCode);
+        this.showToast(`Kode ${this.collabMeta!.roomCode} disalin`);
+      } catch {
+        this.showToast(`Kode ruang: ${this.collabMeta!.roomCode}`);
+      }
+    });
+    document.getElementById('btn-req-quota')?.addEventListener('click', () => {
+      this.closeSheet();
+      this.openRequestMoreLayersModal();
+    });
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-approve-req]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.approveReq);
+        const req = this.pendingQuotaRequests[idx];
+        if (!req) return;
+        const val = Number((document.getElementById(`req-max-${idx}`) as HTMLInputElement)?.value) || req.requestedMax;
+        this.collabSession?.resolveQuotaRequest(req.guestId, true, val);
+        this.pendingQuotaRequests.splice(idx, 1);
+        this.updateCollabHud();
+        this.openCollabManageModal();
+        this.showToast(`Izin ${val} layer diberikan ke ${req.guestName}`);
+      });
+    });
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-deny-req]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.denyReq);
+        const req = this.pendingQuotaRequests[idx];
+        if (!req) return;
+        this.collabSession?.resolveQuotaRequest(req.guestId, false, req.currentQuota);
+        this.pendingQuotaRequests.splice(idx, 1);
+        this.updateCollabHud();
+        this.openCollabManageModal();
+      });
+    });
   }
 
   private closeSketch3DWorkspace(): void {
