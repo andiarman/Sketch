@@ -1,6 +1,15 @@
 import FloodFill from 'q-floodfill';
 import { applyCanvasFilter, type AdjustmentParams } from './adjustments';
-import type { BlendMode, CanvasTransform, LayerItem } from './types';
+import { computeStrokePoints } from './pressure';
+import { renderFlowerStroke, renderPerfectFreehandStroke } from './strokeRenderer';
+import type {
+  BlendMode,
+  CanvasTransform,
+  LayerItem,
+  ThumbSettings,
+  VectorBBox,
+  VectorStrokeItem
+} from './types';
 
 export const TILE_SIZE = 512;
 export const MAX_UNDO_STEPS = 50;
@@ -14,6 +23,8 @@ interface TilePatch {
 interface HistoryEntry {
   layerIndex: number;
   patches: TilePatch[];
+  vectorsBefore?: VectorStrokeItem[];
+  vectorsAfter?: VectorStrokeItem[];
 }
 
 export function tileKey(tx: number, ty: number): string {
@@ -34,20 +45,31 @@ export class LayerManager {
   activeIndex = 0;
   backgroundColor = '#ffffff';
   onionSkin = false;
+  pressureMode: ThumbSettings['pressureMode'] = 'auto';
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
+  private layerBuf: HTMLCanvasElement;
+  private layerBufCtx: CanvasRenderingContext2D;
 
   constructor(viewW: number, viewH: number) {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.viewW = viewW;
     this.viewH = viewH;
     this.tilePx = TILE_SIZE * this.dpr;
+    this.layerBuf = document.createElement('canvas');
+    this.layerBuf.width = Math.round(viewW * this.dpr);
+    this.layerBuf.height = Math.round(viewH * this.dpr);
+    const bCtx = this.layerBuf.getContext('2d');
+    if (!bCtx) throw new Error('Canvas 2D tidak didukung');
+    this.layerBufCtx = bCtx;
     this.addLayer('Layer 1');
   }
 
   resizeViewport(viewW: number, viewH: number): void {
     this.viewW = viewW;
     this.viewH = viewH;
+    this.layerBuf.width = Math.round(viewW * this.dpr);
+    this.layerBuf.height = Math.round(viewH * this.dpr);
   }
 
   createTileCanvas(): HTMLCanvasElement {
@@ -75,6 +97,7 @@ export class LayerManager {
       alphaLock: false,
       opacity: 1,
       blendMode: 'source-over',
+      vectors: [],
       tiles: new Map()
     };
     this.layers.splice(this.activeIndex + 1, 0, item);
@@ -104,6 +127,7 @@ export class LayerManager {
       alphaLock: src.alphaLock,
       opacity: src.opacity,
       blendMode: src.blendMode,
+      vectors: src.vectors.map((v) => ({ ...v })),
       tiles
     };
     this.layers.splice(this.activeIndex + 1, 0, item);
@@ -114,7 +138,12 @@ export class LayerManager {
     if (this.activeIndex <= 0) return false;
     const top = this.layers[this.activeIndex];
     const bottom = this.layers[this.activeIndex - 1];
+    const vectorsBefore = [...bottom.vectors];
     const patches: TilePatch[] = [];
+
+    for (const v of top.vectors) {
+      bottom.vectors.push({ ...v });
+    }
 
     for (const [key, topTile] of top.tiles.entries()) {
       const { tx, ty } = parseTileKey(key);
@@ -136,13 +165,18 @@ export class LayerManager {
 
     this.layers.splice(this.activeIndex, 1);
     this.activeIndex--;
-    this.pushPatches(patches, this.activeIndex);
+    this.pushHistory({
+      layerIndex: this.activeIndex,
+      patches,
+      vectorsBefore,
+      vectorsAfter: [...bottom.vectors]
+    });
     return true;
   }
 
   getTotalTileCount(): number {
     let total = 0;
-    for (const l of this.layers) total += l.tiles.size;
+    for (const l of this.layers) total += l.tiles.size + l.vectors.length;
     return total;
   }
 
@@ -166,64 +200,8 @@ export class LayerManager {
     if (this.layers[index]) this.layers[index].alphaLock = !this.layers[index].alphaLock;
   }
 
-  flipActiveLayer(horizontal: boolean): void {
-    const layer = this.getActiveLayer();
-    if (layer.tiles.size === 0) return;
-    const bounds = this.getContentBounds();
-    const flat = this.renderLayerToFlatCanvas(layer, bounds);
-    const flipped = document.createElement('canvas');
-    flipped.width = flat.width;
-    flipped.height = flat.height;
-    const fCtx = flipped.getContext('2d');
-    if (!fCtx) return;
-
-    fCtx.save();
-    if (horizontal) {
-      fCtx.translate(flipped.width, 0);
-      fCtx.scale(-1, 1);
-    } else {
-      fCtx.translate(0, flipped.height);
-      fCtx.scale(1, -1);
-    }
-    fCtx.drawImage(flat, 0, 0);
-    fCtx.restore();
-
-    const patches: TilePatch[] = [];
-    for (const [key, tile] of layer.tiles.entries()) {
-      const ctx = tile.getContext('2d', { willReadFrequently: true });
-      if (!ctx) continue;
-      patches.push({ key, before: ctx.getImageData(0, 0, this.tilePx, this.tilePx), after: null });
-    }
-    layer.tiles.clear();
-
-    const tx0 = Math.floor(bounds.minX / TILE_SIZE);
-    const tx1 = Math.floor((bounds.minX + bounds.width - 1) / TILE_SIZE);
-    const ty0 = Math.floor(bounds.minY / TILE_SIZE);
-    const ty1 = Math.floor((bounds.minY + bounds.height - 1) / TILE_SIZE);
-
-    for (let tx = tx0; tx <= tx1; tx++) {
-      for (let ty = ty0; ty <= ty1; ty++) {
-        const key = tileKey(tx, ty);
-        const tile = this.getOrCreateTile(layer, tx, ty);
-        const ctx = tile.getContext('2d', { willReadFrequently: true });
-        if (!ctx) continue;
-        ctx.drawImage(
-          flipped,
-          (bounds.minX - tx * TILE_SIZE) * this.dpr,
-          (bounds.minY - ty * TILE_SIZE) * this.dpr
-        );
-        const after = ctx.getImageData(0, 0, this.tilePx, this.tilePx);
-        const existingPatch = patches.find((p) => p.key === key);
-        if (existingPatch) existingPatch.after = after;
-        else patches.push({ key, before: null, after });
-      }
-    }
-    this.pushPatches(patches);
-  }
-
-  private pushPatches(patches: TilePatch[], layerIndex = this.activeIndex): void {
-    if (patches.length === 0) return;
-    this.undoStack.push({ layerIndex, patches });
+  private pushHistory(entry: HistoryEntry): void {
+    this.undoStack.push(entry);
     if (this.undoStack.length > MAX_UNDO_STEPS) {
       this.undoStack.shift();
     }
@@ -243,6 +221,9 @@ export class LayerManager {
     if (!entry) return false;
     const layer = this.layers[entry.layerIndex];
     if (layer) {
+      if (entry.vectorsBefore !== undefined) {
+        layer.vectors = [...entry.vectorsBefore];
+      }
       for (const patch of entry.patches) {
         if (!patch.before) {
           layer.tiles.delete(patch.key);
@@ -262,6 +243,9 @@ export class LayerManager {
     if (!entry) return false;
     const layer = this.layers[entry.layerIndex];
     if (layer) {
+      if (entry.vectorsAfter !== undefined) {
+        layer.vectors = [...entry.vectorsAfter];
+      }
       for (const patch of entry.patches) {
         if (!patch.after) {
           layer.tiles.delete(patch.key);
@@ -277,12 +261,23 @@ export class LayerManager {
   }
 
   /**
-   * Menggambar ke layer aktif di koordinat dunia tak terbatas (hanya tile yang tersentuh).
+   * Menambahkan stroke/teks vektor beresolusi tak terbatas (0 pixelation pada zoom berapapun).
    */
-  drawToActiveLayer(
-    bbox: { minX: number; minY: number; maxX: number; maxY: number },
-    drawFn: (ctx: CanvasRenderingContext2D) => void
-  ): void {
+  addVectorItems(items: VectorStrokeItem[]): void {
+    const layer = this.getActiveLayer();
+    const vectorsBefore = [...layer.vectors];
+    for (const it of items) {
+      layer.vectors.push(it);
+    }
+    this.pushHistory({
+      layerIndex: this.activeIndex,
+      patches: [],
+      vectorsBefore,
+      vectorsAfter: [...layer.vectors]
+    });
+  }
+
+  drawToActiveLayer(bbox: VectorBBox, drawFn: (ctx: CanvasRenderingContext2D) => void): void {
     const layer = this.getActiveLayer();
     const tx0 = Math.floor(bbox.minX / TILE_SIZE);
     const tx1 = Math.floor(bbox.maxX / TILE_SIZE);
@@ -290,7 +285,6 @@ export class LayerManager {
     const ty1 = Math.floor(bbox.maxY / TILE_SIZE);
 
     const patches: TilePatch[] = [];
-
     for (let tx = tx0; tx <= tx1; tx++) {
       for (let ty = ty0; ty <= ty1; ty++) {
         const key = tileKey(tx, ty);
@@ -305,9 +299,7 @@ export class LayerManager {
 
         ctx.save();
         ctx.setTransform(this.dpr, 0, 0, this.dpr, -tx * TILE_SIZE * this.dpr, -ty * TILE_SIZE * this.dpr);
-        if (layer.alphaLock) {
-          ctx.globalCompositeOperation = 'source-atop';
-        }
+        if (layer.alphaLock) ctx.globalCompositeOperation = 'source-atop';
         drawFn(ctx);
         ctx.restore();
 
@@ -315,12 +307,12 @@ export class LayerManager {
         patches.push({ key, before, after });
       }
     }
-
-    this.pushPatches(patches);
+    this.pushHistory({ layerIndex: this.activeIndex, patches });
   }
 
   clearActiveLayer(): void {
     const layer = this.getActiveLayer();
+    const vectorsBefore = [...layer.vectors];
     const patches: TilePatch[] = [];
     for (const [key, tile] of layer.tiles.entries()) {
       const ctx = tile.getContext('2d', { willReadFrequently: true });
@@ -329,18 +321,57 @@ export class LayerManager {
       patches.push({ key, before, after: null });
     }
     layer.tiles.clear();
-    this.pushPatches(patches);
+    layer.vectors = [];
+    this.pushHistory({
+      layerIndex: this.activeIndex,
+      patches,
+      vectorsBefore,
+      vectorsAfter: []
+    });
   }
 
-  /**
-   * Bucket Fill pada area tile di sekitar titik sentuh (3x3 tile neighborhood).
-   */
+  flipActiveLayer(horizontal: boolean): void {
+    const layer = this.getActiveLayer();
+    if (layer.tiles.size === 0 && layer.vectors.length === 0) return;
+    const bounds = this.getContentBounds();
+    const cx = bounds.minX + bounds.width * 0.5;
+    const cy = bounds.minY + bounds.height * 0.5;
+
+    const vectorsBefore = [...layer.vectors];
+    layer.vectors = layer.vectors.map((v) => {
+      if (v.kind === 'stroke' && v.points) {
+        const pts = v.points.map((p) => ({
+          ...p,
+          x: horizontal ? 2 * cx - p.x : p.x,
+          y: horizontal ? p.y : 2 * cy - p.y
+        }));
+        return {
+          ...v,
+          points: pts,
+          bbox: {
+            minX: horizontal ? 2 * cx - v.bbox.maxX : v.bbox.minX,
+            maxX: horizontal ? 2 * cx - v.bbox.minX : v.bbox.maxX,
+            minY: horizontal ? v.bbox.minY : 2 * cy - v.bbox.maxY,
+            maxY: horizontal ? v.bbox.maxY : 2 * cy - v.bbox.minY
+          }
+        };
+      }
+      return v;
+    });
+
+    this.pushHistory({
+      layerIndex: this.activeIndex,
+      patches: [],
+      vectorsBefore,
+      vectorsAfter: [...layer.vectors]
+    });
+  }
+
   floodFillAt(worldX: number, worldY: number, hexColor: string, tolerance = 28): boolean {
     const layer = this.getActiveLayer();
     const centerTx = Math.floor(worldX / TILE_SIZE);
     const centerTy = Math.floor(worldY / TILE_SIZE);
 
-    // Gabungkan 3x3 tile di sekitar titik agar fill melintasi batas tile dengan mulus
     const span = 3;
     const ox = (centerTx - 1) * TILE_SIZE;
     const oy = (centerTy - 1) * TILE_SIZE;
@@ -352,7 +383,6 @@ export class LayerManager {
     const wCtx = work.getContext('2d', { willReadFrequently: true });
     if (!wCtx) return false;
 
-    const patches: TilePatch[] = [];
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         const tx = centerTx + dx;
@@ -364,6 +394,17 @@ export class LayerManager {
       }
     }
 
+    // Rasterize vector strokes dalam area 3x3 sementara sebagai batas flood-fill
+    wCtx.save();
+    wCtx.setTransform(this.dpr, 0, 0, this.dpr, -ox * this.dpr, -oy * this.dpr);
+    this.renderVectorsToContext(wCtx, layer.vectors, {
+      minX: ox,
+      minY: oy,
+      maxX: ox + TILE_SIZE * span,
+      maxY: oy + TILE_SIZE * span
+    }, layer.alphaLock);
+    wCtx.restore();
+
     const px = Math.floor((worldX - ox) * this.dpr);
     const py = Math.floor((worldY - oy) * this.dpr);
     if (px < 0 || py < 0 || px >= workPx || py >= workPx) return false;
@@ -373,6 +414,7 @@ export class LayerManager {
     ff.fill(hexColor, px, py, tolerance);
     wCtx.putImageData(ff.imageData, 0, 0);
 
+    const patches: TilePatch[] = [];
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         const tx = centerTx + dx;
@@ -384,7 +426,6 @@ export class LayerManager {
           : null;
 
         const subData = wCtx.getImageData((dx + 1) * this.tilePx, (dy + 1) * this.tilePx, this.tilePx, this.tilePx);
-        // Cek apakah tile punya piksel non-transparan
         let hasInk = false;
         for (let i = 3; i < subData.data.length; i += 4) {
           if (subData.data[i] > 0) {
@@ -400,7 +441,7 @@ export class LayerManager {
       }
     }
 
-    this.pushPatches(patches);
+    this.pushHistory({ layerIndex: this.activeIndex, patches });
     return patches.length > 0;
   }
 
@@ -421,7 +462,7 @@ export class LayerManager {
       const after = ctx.getImageData(0, 0, this.tilePx, this.tilePx);
       patches.push({ key, before, after });
     }
-    this.pushPatches(patches);
+    this.pushHistory({ layerIndex: this.activeIndex, patches });
   }
 
   transformSelectionRect(
@@ -433,58 +474,100 @@ export class LayerManager {
   ): void {
     if (rect.w < 4 || rect.h < 4) return;
     const layer = this.getActiveLayer();
-    const sw = Math.max(1, Math.round(rect.w * this.dpr));
-    const sh = Math.max(1, Math.round(rect.h * this.dpr));
+    const cx = rect.x + rect.w * 0.5;
+    const cy = rect.y + rect.h * 0.5;
+    const rad = (angleDeg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
 
-    const cut = document.createElement('canvas');
-    cut.width = sw;
-    cut.height = sh;
-    const cutCtx = cut.getContext('2d');
-    if (!cutCtx) return;
+    const vectorsBefore = [...layer.vectors];
+    layer.vectors = layer.vectors.map((v) => {
+      const intersects =
+        v.bbox.maxX >= rect.x &&
+        v.bbox.minX <= rect.x + rect.w &&
+        v.bbox.maxY >= rect.y &&
+        v.bbox.minY <= rect.y + rect.h;
+      if (!intersects || !v.points) return v;
 
-    const srcTx0 = Math.floor(rect.x / TILE_SIZE);
-    const srcTx1 = Math.floor((rect.x + rect.w) / TILE_SIZE);
-    const srcTy0 = Math.floor(rect.y / TILE_SIZE);
-    const srcTy1 = Math.floor((rect.y + rect.h) / TILE_SIZE);
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      const pts = v.points.map((p) => {
+        const px = (p.x - cx) * scale;
+        const py = (p.y - cy) * scale;
+        const nx = cx + dx + px * cos - py * sin;
+        const ny = cy + dy + px * sin + py * cos;
+        if (nx < minX) minX = nx;
+        if (nx > maxX) maxX = nx;
+        if (ny < minY) minY = ny;
+        if (ny > maxY) maxY = ny;
+        return { ...p, x: nx, y: ny };
+      });
+      const pad = (v.preset?.size ?? 12) * 2;
+      return {
+        ...v,
+        points: pts,
+        bbox: { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad }
+      };
+    });
 
-    for (let tx = srcTx0; tx <= srcTx1; tx++) {
-      for (let ty = srcTy0; ty <= srcTy1; ty++) {
-        const tile = layer.tiles.get(tileKey(tx, ty));
-        if (tile) {
-          cutCtx.drawImage(
-            tile,
-            (tx * TILE_SIZE - rect.x) * this.dpr,
-            (ty * TILE_SIZE - rect.y) * this.dpr
+    this.pushHistory({
+      layerIndex: this.activeIndex,
+      patches: [],
+      vectorsBefore,
+      vectorsAfter: [...layer.vectors]
+    });
+  }
+
+  private renderVectorsToContext(
+    ctx: CanvasRenderingContext2D,
+    vectors: VectorStrokeItem[],
+    viewBounds: VectorBBox,
+    alphaLock: boolean
+  ): void {
+    for (const item of vectors) {
+      if (
+        item.bbox.maxX < viewBounds.minX ||
+        item.bbox.minX > viewBounds.maxX ||
+        item.bbox.maxY < viewBounds.minY ||
+        item.bbox.minY > viewBounds.maxY
+      ) {
+        continue;
+      }
+
+      ctx.save();
+      if (alphaLock && !item.preset?.isEraser) {
+        ctx.globalCompositeOperation = 'source-atop';
+      }
+
+      if (item.kind === 'text' && item.text && item.x !== undefined && item.y !== undefined) {
+        ctx.fillStyle = item.color;
+        ctx.font = `700 ${item.fontSize ?? 28}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(item.text, item.x, item.y);
+      } else if (item.kind === 'stroke' && item.points && item.preset) {
+        if (item.preset.isFlower && item.flowerId) {
+          const strokePts = computeStrokePoints(item.points, item.preset, this.pressureMode);
+          renderFlowerStroke(ctx, strokePts, item.flowerId);
+        } else {
+          renderPerfectFreehandStroke(
+            ctx,
+            item.points,
+            item.preset,
+            item.color,
+            this.pressureMode,
+            true
           );
         }
       }
+      ctx.restore();
     }
-
-    const halfDiag = Math.hypot(rect.w * scale, rect.h * scale) * 0.5 + 8;
-    const cx = rect.x + rect.w * 0.5 + dx;
-    const cy = rect.y + rect.h * 0.5 + dy;
-
-    this.drawToActiveLayer(
-      {
-        minX: Math.min(rect.x, cx - halfDiag),
-        minY: Math.min(rect.y, cy - halfDiag),
-        maxX: Math.max(rect.x + rect.w, cx + halfDiag),
-        maxY: Math.max(rect.y + rect.h, cy + halfDiag)
-      },
-      (ctx) => {
-        ctx.clearRect(rect.x, rect.y, rect.w, rect.h);
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate((angleDeg * Math.PI) / 180);
-        ctx.scale(scale, scale);
-        ctx.drawImage(cut, -rect.w * 0.5, -rect.h * 0.5, rect.w, rect.h);
-        ctx.restore();
-      }
-    );
   }
 
   /**
-   * Hanya merender tile yang terlihat di viewport saat ini (O(viewport), bebas ukuran kanvas).
+   * Merender seluruh layer (vektor + tile) pada resolusi layar tepat saat ini -> 0 pixelation!
    */
   compositeViewport(
     targetCtx: CanvasRenderingContext2D,
@@ -501,64 +584,83 @@ export class LayerManager {
     const worldTop = -transform.ty / transform.scale;
     const worldRight = (viewW - transform.tx) / transform.scale;
     const worldBottom = (viewH - transform.ty) / transform.scale;
+    const viewBounds: VectorBBox = { minX: worldLeft, minY: worldTop, maxX: worldRight, maxY: worldBottom };
 
     const tx0 = Math.floor(worldLeft / TILE_SIZE);
     const tx1 = Math.floor(worldRight / TILE_SIZE);
     const ty0 = Math.floor(worldTop / TILE_SIZE);
     const ty1 = Math.floor(worldBottom / TILE_SIZE);
 
-    targetCtx.setTransform(
-      transform.scale * this.dpr,
-      0,
-      0,
-      transform.scale * this.dpr,
-      transform.tx * this.dpr,
-      transform.ty * this.dpr
-    );
-
     for (let idx = 0; idx < this.layers.length; idx++) {
       const layer = this.layers[idx];
       const isOnion = this.onionSkin && idx === this.activeIndex - 1;
       if (!isOnion && (!layer.visible || layer.opacity <= 0)) continue;
-      targetCtx.globalAlpha = isOnion ? Math.min(0.25, layer.opacity) : layer.opacity;
-      targetCtx.globalCompositeOperation = layer.blendMode;
+
+      const bCtx = this.layerBufCtx;
+      bCtx.save();
+      bCtx.setTransform(1, 0, 0, 1, 0, 0);
+      bCtx.clearRect(0, 0, this.layerBuf.width, this.layerBuf.height);
+      bCtx.imageSmoothingEnabled = true;
+      bCtx.imageSmoothingQuality = 'high';
+      bCtx.setTransform(
+        transform.scale * this.dpr,
+        0,
+        0,
+        transform.scale * this.dpr,
+        transform.tx * this.dpr,
+        transform.ty * this.dpr
+      );
+
       for (let tx = tx0; tx <= tx1; tx++) {
         for (let ty = ty0; ty <= ty1; ty++) {
           const tile = layer.tiles.get(tileKey(tx, ty));
           if (tile) {
-            targetCtx.drawImage(tile, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+            bCtx.drawImage(tile, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
           }
         }
       }
+
+      this.renderVectorsToContext(bCtx, layer.vectors, viewBounds, layer.alphaLock);
+      bCtx.restore();
+
+      targetCtx.globalAlpha = isOnion ? Math.min(0.25, layer.opacity) : layer.opacity;
+      targetCtx.globalCompositeOperation = layer.blendMode;
+      targetCtx.drawImage(this.layerBuf, 0, 0);
     }
     targetCtx.restore();
   }
 
   getContentBounds(): { minX: number; minY: number; width: number; height: number } {
-    let minTx = Infinity;
-    let maxTx = -Infinity;
-    let minTy = Infinity;
-    let maxTy = -Infinity;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
 
     for (const layer of this.layers) {
       for (const key of layer.tiles.keys()) {
         const { tx, ty } = parseTileKey(key);
-        if (tx < minTx) minTx = tx;
-        if (tx > maxTx) maxTx = tx;
-        if (ty < minTy) minTy = ty;
-        if (ty > maxTy) maxTy = ty;
+        minX = Math.min(minX, tx * TILE_SIZE);
+        maxX = Math.max(maxX, (tx + 1) * TILE_SIZE);
+        minY = Math.min(minY, ty * TILE_SIZE);
+        maxY = Math.max(maxY, (ty + 1) * TILE_SIZE);
+      }
+      for (const v of layer.vectors) {
+        minX = Math.min(minX, v.bbox.minX);
+        maxX = Math.max(maxX, v.bbox.maxX);
+        minY = Math.min(minY, v.bbox.minY);
+        maxY = Math.max(maxY, v.bbox.maxY);
       }
     }
 
-    if (!Number.isFinite(minTx)) {
+    if (!Number.isFinite(minX)) {
       return { minX: 0, minY: 0, width: this.viewW, height: this.viewH };
     }
 
     return {
-      minX: minTx * TILE_SIZE,
-      minY: minTy * TILE_SIZE,
-      width: (maxTx - minTx + 1) * TILE_SIZE,
-      height: (maxTy - minTy + 1) * TILE_SIZE
+      minX,
+      minY,
+      width: Math.max(64, maxX - minX),
+      height: Math.max(64, maxY - minY)
     };
   }
 
@@ -571,14 +673,24 @@ export class LayerManager {
     out.height = Math.round(bounds.height * this.dpr);
     const ctx = out.getContext('2d');
     if (ctx) {
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, -bounds.minX * this.dpr, -bounds.minY * this.dpr);
       for (const [key, tile] of layer.tiles.entries()) {
         const { tx, ty } = parseTileKey(key);
-        ctx.drawImage(
-          tile,
-          (tx * TILE_SIZE - bounds.minX) * this.dpr,
-          (ty * TILE_SIZE - bounds.minY) * this.dpr
-        );
+        ctx.drawImage(tile, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
       }
+      this.renderVectorsToContext(
+        ctx,
+        layer.vectors,
+        {
+          minX: bounds.minX,
+          minY: bounds.minY,
+          maxX: bounds.minX + bounds.width,
+          maxY: bounds.minY + bounds.height
+        },
+        layer.alphaLock
+      );
+      ctx.restore();
     }
     return out;
   }
@@ -597,16 +709,10 @@ export class LayerManager {
     }
     for (const layer of this.layers) {
       if (!layer.visible || layer.opacity <= 0) continue;
+      const flat = this.renderLayerToFlatCanvas(layer, bounds);
       ctx.globalAlpha = layer.opacity;
       ctx.globalCompositeOperation = layer.blendMode;
-      for (const [key, tile] of layer.tiles.entries()) {
-        const { tx, ty } = parseTileKey(key);
-        ctx.drawImage(
-          tile,
-          (tx * TILE_SIZE - bounds.minX) * this.dpr,
-          (ty * TILE_SIZE - bounds.minY) * this.dpr
-        );
-      }
+      ctx.drawImage(flat, 0, 0);
     }
     return new Promise((resolve, reject) => {
       out.toBlob((blob) => {

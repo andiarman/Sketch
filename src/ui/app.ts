@@ -668,7 +668,7 @@ export class SketchApp {
 
         if (this.lastPinchDist > 0) {
           const zoomFactor = dist / this.lastPinchDist;
-          const nextScale = Math.max(0.05, Math.min(12.0, this.transform.scale * zoomFactor));
+          const nextScale = Math.max(0.01, Math.min(50.0, this.transform.scale * zoomFactor));
           const ratio = nextScale / this.transform.scale;
 
           this.transform.tx = mid.x - (mid.x - this.transform.tx) * ratio + (mid.x - this.lastPinchMid.x);
@@ -728,7 +728,7 @@ export class SketchApp {
         e.preventDefault();
         if (e.ctrlKey || !e.shiftKey) {
           const factor = e.deltaY < 0 ? 1.08 : 0.92;
-          const nextScale = Math.max(0.05, Math.min(12.0, this.transform.scale * factor));
+          const nextScale = Math.max(0.01, Math.min(50.0, this.transform.scale * factor));
           const ratio = nextScale / this.transform.scale;
           const rect = this.viewportEl.getBoundingClientRect();
           const cx = e.clientX - rect.left;
@@ -857,42 +857,32 @@ export class SketchApp {
 
     const preset = this.getActivePreset();
     const symStrokes = this.expandSymmetryPoints(this.rawStroke, this.symmetryMode);
+    const pad = Math.max(32, preset.size * 2);
+    const drawColor = this.toolMode === 'smudge' ? this.sampleCanvasColorAt(this.rawStroke[0]) : this.activeColor;
 
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const pts of symStrokes) {
+    const vectorItems = symStrokes.map((pts) => {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
       for (const p of pts) {
         if (p.x < minX) minX = p.x;
         if (p.x > maxX) maxX = p.x;
         if (p.y < minY) minY = p.y;
         if (p.y > maxY) maxY = p.y;
       }
-    }
-    const pad = Math.max(32, preset.size * 2);
-    const drawColor = this.toolMode === 'smudge' ? this.sampleCanvasColorAt(this.rawStroke[0]) : this.activeColor;
+      return {
+        kind: 'stroke' as const,
+        bbox: { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad },
+        preset,
+        color: drawColor,
+        points: [...pts],
+        flowerId: preset.isFlower ? this.activeFlowerUrl : undefined
+      };
+    });
 
-    this.layers.drawToActiveLayer(
-      { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad },
-      (ctx) => {
-        for (const pts of symStrokes) {
-          if (preset.isFlower) {
-            const strokePts = computeStrokePoints(pts, preset, this.thumbSettings.pressureMode);
-            renderFlowerStroke(ctx, strokePts, this.activeFlowerUrl);
-          } else {
-            renderPerfectFreehandStroke(
-              ctx,
-              pts,
-              preset,
-              drawColor,
-              this.thumbSettings.pressureMode,
-              true
-            );
-          }
-        }
-      }
-    );
+    this.layers.pressureMode = this.thumbSettings.pressureMode;
+    this.layers.addVectorItems(vectorItems);
 
     this.recordedStrokes.push({
       brushId: this.activeBrushId,
@@ -1543,16 +1533,15 @@ export class SketchApp {
         const cx = (-this.transform.tx + this.logicalW * 0.5) / this.transform.scale;
         const cy = (-this.transform.ty + this.logicalH * 0.5) / this.transform.scale;
         const fontSize = Math.max(24, this.customSize * 2);
-        this.layers.drawToActiveLayer(
-          { minX: cx - 300, minY: cy - fontSize, maxX: cx + 300, maxY: cy + fontSize },
-          (ctx) => {
-            ctx.fillStyle = this.activeColor;
-            ctx.font = `700 ${fontSize}px Inter, system-ui, sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(text, cx, cy);
-          }
-        );
+        this.layers.addVectorItems([{
+          kind: 'text',
+          bbox: { minX: cx - 300, minY: cy - fontSize, maxX: cx + 300, maxY: cy + fontSize },
+          color: this.activeColor,
+          text,
+          fontSize,
+          x: cx,
+          y: cy
+        }]);
         this.compositeAll();
         this.updateTopBarState();
         this.scheduleAutoSave();
@@ -1653,6 +1642,7 @@ export class SketchApp {
       });
       (this.getEl('sel-pressure') as HTMLSelectElement).addEventListener('change', (e) => {
         this.thumbSettings.pressureMode = (e.target as HTMLSelectElement).value as ThumbSettings['pressureMode'];
+        this.layers.pressureMode = this.thumbSettings.pressureMode;
       });
       (this.getEl('rng-stab') as HTMLInputElement).addEventListener('input', (e) => {
         this.thumbSettings.stabilization = Number((e.target as HTMLInputElement).value);
@@ -1903,16 +1893,6 @@ export class SketchApp {
     const right = (this.logicalW - tx) / scale;
     const bottom = (this.logicalH - ty) / scale;
 
-    // Subtle origin marker (0,0) agar terasa saat pan di Infinite Canvas
-    ctx.strokeStyle = 'rgba(100, 116, 139, 0.25)';
-    ctx.lineWidth = 1 / scale;
-    ctx.beginPath();
-    ctx.moveTo(-12 / scale, 0);
-    ctx.lineTo(12 / scale, 0);
-    ctx.moveTo(0, -12 / scale);
-    ctx.lineTo(0, 12 / scale);
-    ctx.stroke();
-
     if (this.guideMode === 'grid2d') {
       ctx.strokeStyle = 'rgba(0, 118, 253, 0.25)';
       ctx.lineWidth = 1 / scale;
@@ -2032,8 +2012,10 @@ export class SketchApp {
           id: l.id,
           name: l.name,
           visible: l.visible,
+          alphaLock: l.alphaLock,
           opacity: l.opacity,
           blendMode: l.blendMode,
+          vectors: l.vectors,
           tiles: await Promise.all(
             Array.from(l.tiles.entries()).map(async ([key, tile]) => ({
               key,
@@ -2071,8 +2053,10 @@ export class SketchApp {
         const target = this.layers.layers[i];
         target.name = s.name;
         target.visible = s.visible;
+        target.alphaLock = Boolean(s.alphaLock);
         target.opacity = s.opacity;
         target.blendMode = s.blendMode;
+        target.vectors = s.vectors ? [...s.vectors] : [];
         target.tiles.clear();
         for (const t of s.tiles) {
           const { tx, ty } = parseTileKey(t.key);

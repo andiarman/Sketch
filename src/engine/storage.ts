@@ -1,7 +1,7 @@
-import type { BlendMode } from './types';
+import type { BlendMode, VectorStrokeItem } from './types';
 
 const DB_NAME = 'notesketch13_db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE_NAME = 'sketches';
 export const DEFAULT_PROJECT_ID = 'artwork-default';
 
@@ -14,8 +14,10 @@ export interface SerializedLayer {
   id: string;
   name: string;
   visible: boolean;
+  alphaLock?: boolean;
   opacity: number;
   blendMode: BlendMode;
+  vectors?: VectorStrokeItem[];
   tiles: SerializedTile[];
 }
 

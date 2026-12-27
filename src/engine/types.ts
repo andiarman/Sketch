@@ -56,6 +56,26 @@ export interface ThumbSettings {
 
 export type BlendMode = 'source-over' | 'multiply' | 'screen' | 'overlay';
 
+export interface VectorBBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export interface VectorStrokeItem {
+  kind: 'stroke' | 'text';
+  bbox: VectorBBox;
+  preset?: BrushPreset;
+  color: string;
+  points?: RawInputPoint[];
+  flowerId?: string;
+  text?: string;
+  fontSize?: number;
+  x?: number;
+  y?: number;
+}
+
 export interface LayerItem {
   id: string;
   name: string;
@@ -63,6 +83,7 @@ export interface LayerItem {
   alphaLock: boolean;
   opacity: number;
   blendMode: BlendMode;
+  vectors: VectorStrokeItem[];
   tiles: Map<string, HTMLCanvasElement>;
 }
 
