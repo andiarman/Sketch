@@ -229,14 +229,38 @@ async function openDB(): Promise<IDBDatabase> {
   return db;
 }
 
+export async function getStorageQuotaInfo(): Promise<{ usedMB: number; quotaMB: number; percent: number } | null> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+      const est = await navigator.storage.estimate();
+      const usage = est.usage ?? 0;
+      const quota = est.quota ?? 0;
+      if (quota > 0) {
+        return {
+          usedMB: Math.round((usage / (1024 * 1024)) * 10) / 10,
+          quotaMB: Math.round((quota / (1024 * 1024)) * 10) / 10,
+          percent: Math.min(100, Math.round((usage / quota) * 1000) / 10)
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
 export async function saveSketchToDB(payload: SavedSketchPayload): Promise<void> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(payload);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const write = async () => {
+    const db = await openDB();
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(payload);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  };
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    return navigator.locks.request(`sketch-project-${payload.id}`, write);
+  }
+  return write();
 }
 
 export async function loadSketchFromDB(id = DEFAULT_PROJECT_ID): Promise<SavedSketchPayload | null> {

@@ -1036,16 +1036,24 @@ export class SketchApp {
   private continueStroke(e: PointerEvent): void {
     const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
     const events = coalesced.length > 0 ? coalesced : [e];
+    const prevTs = this.rawStroke.length > 0 ? this.rawStroke[this.rawStroke.length - 1].timeStamp : e.timeStamp - 4;
+    const totalSpan = Math.max(events.length * 0.5, e.timeStamp - prevTs);
 
-    for (const sub of events) {
+    for (let idx = 0; idx < events.length; idx++) {
+      const sub = events[idx];
+      // 2026 Coalesced Timestamp Interpolation: prevent dt=0 velocity spikes when Android batches identical timestamps
+      const ts =
+        sub.timeStamp > prevTs && idx === events.length - 1
+          ? sub.timeStamp
+          : prevTs + (totalSpan * (idx + 1)) / events.length;
       const pos = this.clientToCanvas(sub.clientX, sub.clientY, sub.pointerType);
       const snap = snapPointToRuler(pos.x, pos.y, this.rulerState, this.transform.scale);
-      const filtered = snap.snapped ? { x: snap.x, y: snap.y } : this.filter2D.filter(pos.x, pos.y, sub.timeStamp, this.transform.scale);
+      const filtered = snap.snapped ? { x: snap.x, y: snap.y } : this.filter2D.filter(pos.x, pos.y, ts, this.transform.scale);
       if (snap.readout) this.setRulerReadout(snap.readout);
       this.rawStroke.push({
         x: filtered.x,
         y: filtered.y,
-        timeStamp: sub.timeStamp,
+        timeStamp: ts,
         pressure: sub.pressure,
         width: sub.width,
         height: sub.height,

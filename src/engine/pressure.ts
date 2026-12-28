@@ -23,6 +23,23 @@ export function computeStrokePoints(
 ): StrokePoint[] {
   if (rawPoints.length === 0) return [];
 
+  // 2026 Runtime Capacitive Area Probing: if digitizer reports constant/flat width*height,
+  // fallback from 'auto' to pure 'velocity' so static area doesn't lock stroke dynamics.
+  let effectiveMode = pressureMode;
+  if (effectiveMode === 'auto' && rawPoints.length >= 4 && rawPoints[0].pointerType !== 'pen') {
+    const probeLen = Math.min(15, rawPoints.length);
+    let minArea = Infinity;
+    let maxArea = -Infinity;
+    for (let i = 0; i < probeLen; i++) {
+      const a = rawPoints[i].width * rawPoints[i].height;
+      if (a < minArea) minArea = a;
+      if (a > maxArea) maxArea = a;
+    }
+    if (maxArea - minArea < 1.5) {
+      effectiveMode = 'velocity';
+    }
+  }
+
   const wasm = getWasmCore();
   if (wasm && typeof wasm.compute_stroke_points_wasm === 'function') {
     const n = rawPoints.length;
@@ -43,7 +60,7 @@ export function computeStrokePoints(
       inView[b + 7] = p.tiltX ?? 0;
       inView[b + 8] = p.tiltY ?? 0;
     }
-    const modeInt = pressureMode === 'area' ? 2 : pressureMode === 'velocity' ? 1 : 0;
+    const modeInt = effectiveMode === 'area' ? 2 : effectiveMode === 'velocity' ? 1 : 0;
     wasm.compute_stroke_points_wasm(
       inPtr,
       n,
