@@ -24,6 +24,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+      - name: Run Rust Unit & Property Tests
+        run: cargo test --manifest-path rust-core/Cargo.toml
       - name: Build Rust WASM Core
         run: |
           cargo build --manifest-path rust-core/Cargo.toml --target wasm32-unknown-unknown --release
@@ -37,6 +39,10 @@ jobs:
         run: npm ci
       - name: Build
         run: npm run build
+      - name: Install Playwright Chromium & Run E2E + Visual Tests
+        run: |
+          npx playwright install chromium --with-deps
+          npm run test:e2e
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

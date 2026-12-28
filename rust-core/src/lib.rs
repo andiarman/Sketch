@@ -1050,6 +1050,85 @@ mod tests {
         assert!(out[4] > 0.4); // 30 deg tilt active
         assert!(out.iter().all(|v| v.is_finite()));
     }
+
+    #[test]
+    fn test_extreme_zero_one_duplicate_points_all_functions() {
+        // 0 points & 1 point & duplicate 0-distance points
+        let mut out_idx = [0u32; 4];
+        assert_eq!(decimate_stroke_lod_wasm(core::ptr::null(), 0, 4.0, out_idx.as_mut_ptr()), 0);
+        let one_pt = [5.0f32, 5.0, 0.5];
+        assert_eq!(decimate_stroke_lod_wasm(one_pt.as_ptr(), 1, 4.0, out_idx.as_mut_ptr()), 1);
+
+        let dup_pts: [f32; 27] = [
+            10.0, 10.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 0.0,
+            10.0, 10.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 0.0,
+            10.0, 10.0, 0.0, 0.5, 1.0, 1.0, 0.0, 0.0, 0.0,
+        ];
+        let mut norm_out = [0.0f32; 9];
+        normalize_stroke_samples_wasm(dup_pts.as_ptr(), 3, 0, 0, 0.0, 0.0, 0.0, norm_out.as_mut_ptr());
+        assert!(norm_out.iter().all(|v| v.is_finite()));
+
+        let mut stroke_out = [0.0f32; 9];
+        compute_stroke_points_wasm(
+            dup_pts.as_ptr(),
+            3,
+            0,
+            12.0,
+            0.5,
+            2.0,
+            8.0,
+            12.0,
+            0.2,
+            1.0,
+            stroke_out.as_mut_ptr(),
+        );
+        assert!(stroke_out.iter().all(|v| v.is_finite() && *v >= 0.0));
+
+        // QuickShape with 0, 1, and duplicate points must safely return 0 (no shape)
+        let mut qs_out = [0.0f32; 8];
+        let dup_xy = [1.0f32, 1.0, 1.0, 1.0, 1.0, 1.0];
+        assert_eq!(detect_quick_shape_wasm(core::ptr::null(), 0, qs_out.as_mut_ptr()), 0);
+        assert_eq!(detect_quick_shape_wasm(dup_xy.as_ptr(), 1, qs_out.as_mut_ptr()), 0);
+        assert_eq!(detect_quick_shape_wasm(dup_xy.as_ptr(), 3, qs_out.as_mut_ptr()), 0);
+    }
+
+    #[test]
+    fn test_grain_tooth_bleed_determinism_and_alpha_edges() {
+        // Test alpha=0, alpha=1, alpha=255 and determinism across identical world origins
+        let base: [u8; 16] = [
+            0, 0, 0, 0,       // transparent black
+            255, 255, 255, 1, // alpha = 1 white
+            0, 0, 0, 255,     // alpha = 255 black
+            255, 255, 255, 255,
+        ];
+        let mut a = base;
+        let mut b = base;
+        apply_world_grain_rgba(a.as_mut_ptr(), 2, 2, 128, -64, 0.75);
+        apply_world_grain_rgba(b.as_mut_ptr(), 2, 2, 128, -64, 0.75);
+        assert_eq!(a, b);
+        assert_eq!(a[3], 0); // alpha 0 preserved
+
+        let mut g1 = base;
+        let mut g2 = base;
+        apply_pencil_graphite_tooth_rgba(g1.as_mut_ptr(), 2, 2, 128, -64, 0.8, 0.5);
+        apply_pencil_graphite_tooth_rgba(g2.as_mut_ptr(), 2, 2, 128, -64, 0.8, 0.5);
+        assert_eq!(g1, g2);
+        assert_eq!(g1[3], 0);
+
+        let mut bleed = vec![0u8; 4 * 4 * 4];
+        bleed[(1 * 4 + 1) * 4 + 3] = 255;
+        apply_ink_bleed_rgba(bleed.as_mut_ptr(), 4, 4, 0, 0, 0.8);
+        assert_eq!(bleed[3], 0); // corner remains clean if not adjacent to ink
+    }
+
+    #[test]
+    fn test_flood_fill_corner_and_open_canvas() {
+        let mut img = vec![0u8; 8 * 8 * 4];
+        // Open-area fill at corner (0,0) and opposite corner (7,7)
+        let filled = flood_fill_rgba(img.as_mut_ptr(), 8, 8, 0, 0, 255, 0, 0, 255, 10);
+        assert_eq!(filled, 1);
+        assert_eq!(&img[(7 * 8 + 7) * 4..(7 * 8 + 7) * 4 + 4], &[255, 0, 0, 255]);
+    }
 }
 
 #[cfg(target_os = "android")]
