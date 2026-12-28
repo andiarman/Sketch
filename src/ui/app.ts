@@ -35,6 +35,7 @@ import {
   canvasToBlob,
   deleteSketchFromDB,
   getDeviceLabel,
+  getStorageQuotaInfo,
   listSketchesFromDB,
   loadSketchFromDB,
   saveSketchToDB,
@@ -310,38 +311,38 @@ export class SketchApp {
       <!-- ProCraft Pocket 2-Row Top-Left Tool Cluster -->
       <div class="pc-cluster ui-chrome" id="pc-cluster">
         <div class="pc-cluster-row">
-          <button class="pc-btn active" id="tool-brush" title="Brush">
+          <button class="pc-btn active" id="tool-brush" title="Brush" aria-label="Brush">
             <img class="pc-icon" src="./assets/icons/brush.svg" alt="Brush" />
           </button>
-          <button class="pc-btn" id="tool-smudge" title="Smudge">
+          <button class="pc-btn" id="tool-smudge" title="Smudge" aria-label="Smudge">
             <img class="pc-icon" src="./assets/icons/smudge.svg" alt="Smudge" />
           </button>
-          <button class="pc-btn" id="tool-eraser" title="Erase">
+          <button class="pc-btn" id="tool-eraser" title="Erase" aria-label="Erase">
             <img class="pc-icon" src="./assets/icons/erase.svg" alt="Erase" />
           </button>
-          <button class="pc-btn" id="btn-layers" title="Layers">
+          <button class="pc-btn" id="btn-layers" title="Layers" aria-label="Layers">
             <img class="pc-icon" src="./assets/icons/layers.svg" alt="Layers" />
             <span class="pc-badge-count" id="layers-count">1</span>
           </button>
-          <button class="pc-well-btn" id="nav-color" title="Colours (Drag for ColorDrop)">
+          <button class="pc-well-btn" id="nav-color" title="Colours (Drag for ColorDrop)" aria-label="Colours">
             <span class="pc-colour-well" id="color-dot" style="background:${this.activeColor}"></span>
           </button>
-          <button class="pc-btn" id="btn-cluster-toggle" title="Collapse/Expand">⋯</button>
+          <button class="pc-btn" id="btn-cluster-toggle" title="Collapse/Expand" aria-label="Toggle toolbar">⋯</button>
         </div>
         <div class="pc-cluster-row pc-cluster-row-extra">
-          <button class="pc-well-btn" id="btn-gallery" title="Gallery">
+          <button class="pc-well-btn" id="btn-gallery" title="Gallery" aria-label="Gallery">
             <span class="pc-well-disc"><img class="pc-icon pc-icon-sm" src="./assets/icons/menuchevron.svg" alt="Gallery" /></span>
           </button>
-          <button class="pc-well-btn" id="btn-actions" title="Actions">
+          <button class="pc-well-btn" id="btn-actions" title="Actions" aria-label="Actions">
             <span class="pc-well-disc"><img class="pc-icon pc-icon-sm" src="./assets/icons/actions.svg" alt="Actions" /></span>
           </button>
-          <button class="pc-well-btn" id="btn-adjust" title="Adjustments">
+          <button class="pc-well-btn" id="btn-adjust" title="Adjustments" aria-label="Adjustments">
             <span class="pc-well-disc"><img class="pc-icon pc-icon-sm" src="./assets/icons/adjustments.svg" alt="Adjustments" /></span>
           </button>
-          <button class="pc-well-btn" id="btn-selection" title="Selection">
+          <button class="pc-well-btn" id="btn-selection" title="Selection" aria-label="Selection">
             <span class="pc-well-disc"><img class="pc-icon pc-icon-sm" src="./assets/icons/selection.svg" alt="Selection" /></span>
           </button>
-          <button class="pc-well-btn" id="btn-transform" title="Transform">
+          <button class="pc-well-btn" id="btn-transform" title="Transform" aria-label="Transform">
             <span class="pc-well-disc"><img class="pc-icon pc-icon-sm" src="./assets/icons/transform.svg" alt="Transform" /></span>
           </button>
         </div>
@@ -350,26 +351,26 @@ export class SketchApp {
       <!-- Top-Right Undo / Redo / QuickMenu Capsule -->
       <div class="pc-top-right ui-chrome">
         <div class="pc-pill-capsule">
-          <button class="pc-btn" id="btn-undo" title="Undo (2-finger tap)">
+          <button class="pc-btn" id="btn-undo" title="Undo (2-finger tap)" aria-label="Undo">
             <img class="pc-icon pc-icon-sm" src="./assets/icons/undo.svg" alt="Undo" />
           </button>
-          <button class="pc-btn" id="btn-redo" title="Redo (3-finger tap)">
+          <button class="pc-btn" id="btn-redo" title="Redo (3-finger tap)" aria-label="Redo">
             <img class="pc-icon pc-icon-sm" src="./assets/icons/redo.svg" alt="Redo" />
           </button>
-          <button class="pc-btn" id="btn-quick-menu" title="QuickMenu">
+          <button class="pc-btn" id="btn-quick-menu" title="QuickMenu" aria-label="QuickMenu">
             <img class="pc-icon pc-icon-sm" src="./assets/icons/gesturequickmenu.svg" alt="QuickMenu" />
           </button>
-          <button class="pc-zoom-pill" id="btn-zoom-reset">100%</button>
+          <button class="pc-zoom-pill" id="btn-zoom-reset" aria-label="Reset zoom to 100%">100%</button>
         </div>
       </div>
 
       <!-- ProCraft Left Vertical Glass Side Bar (Size + Opacity) -->
       <div class="pc-sidebar ui-chrome">
-        <div class="pc-vslider" id="slider-size">
+        <div class="pc-vslider" id="slider-size" role="slider" aria-label="Brush Size" aria-valuemin="1" aria-valuemax="1200">
           <div class="pc-vslider-thumb" id="thumb-size"></div>
           <span class="pc-vslider-label">Size</span>
         </div>
-        <div class="pc-vslider" id="slider-opacity">
+        <div class="pc-vslider" id="slider-opacity" role="slider" aria-label="Brush Opacity" aria-valuemin="1" aria-valuemax="100">
           <div class="pc-vslider-thumb" id="thumb-opacity"></div>
           <span class="pc-vslider-label">Opacity</span>
         </div>
@@ -2782,13 +2783,21 @@ export class SketchApp {
       })
     );
 
+    const quota = await getStorageQuotaInfo();
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+    const statusLabel = `${isOnline ? 'Online' : 'Offline'}${quota ? ` • ${quota.usedMB} MB (${quota.percent}%)` : ''}`;
+    const statusColor = quota && quota.percent >= 80 ? '#f59e0b' : 'var(--pc-gallery-name)';
+
     this.galleryScreenEl.innerHTML = `
       <div class="gallery-header">
-        <div class="gallery-wordmark">Sketch</div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <div class="gallery-wordmark">Sketch</div>
+          <span style="font-size:11px;font-weight:600;color:${statusColor};opacity:0.85;padding:3px 9px;border-radius:999px;border:1px solid var(--pc-capsule-edge)">${statusLabel}</span>
+        </div>
         <div style="display:flex;gap:8px;align-items:center">
-          <button class="pc-pill-btn" id="gal-join-collab" title="Join Shared Artboard" style="height:34px;padding:0 12px;font-size:12px">${pcSvg('users', 14)} Gabung</button>
-          <button class="pc-round-btn" id="gal-new" title="New Canvas">${pcSvg('plus', 16)}</button>
-          <button class="pc-round-btn" id="gal-close" title="Back">${pcSvg('close', 16)}</button>
+          <button class="pc-pill-btn" id="gal-join-collab" title="Join Shared Artboard" aria-label="Join Shared Artboard" style="height:36px;padding:0 12px;font-size:12px">${pcSvg('users', 14)} Join</button>
+          <button class="pc-round-btn" id="gal-new" title="New Canvas" aria-label="New Canvas">${pcSvg('plus', 16)}</button>
+          <button class="pc-round-btn" id="gal-close" title="Back" aria-label="Back to Canvas">${pcSvg('close', 16)}</button>
         </div>
       </div>
       <div class="gal-filter-bar">
