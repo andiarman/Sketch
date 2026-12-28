@@ -129,6 +129,68 @@ export async function hashRoomPassword(password: string): Promise<string> {
   return `fnv-${(h >>> 0).toString(16)}`;
 }
 
+/**
+ * Derive an AES-GCM 256-bit key from a room password + roomCode salt via PBKDF2.
+ * Used for End-to-End Encrypted (E2EE) packets on password-locked rooms.
+ */
+export async function deriveRoomAesKey(password: string, roomCode: string): Promise<CryptoKey | null> {
+  const clean = password.trim();
+  if (!clean || typeof crypto === 'undefined' || !crypto.subtle) return null;
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(clean),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: enc.encode(`sketch-e2ee-v1:${roomCode.toUpperCase()}`),
+      iterations: 100000,
+      hash: 'SHA-256'
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+export async function encryptRoomPayload(
+  key: CryptoKey,
+  payload: Record<string, unknown>
+): Promise<{ e2ee: 1; iv: string; ct: string }> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+  const toB64 = (arr: Uint8Array) => btoa(String.fromCharCode(...arr));
+  return {
+    e2ee: 1,
+    iv: toB64(iv),
+    ct: toB64(new Uint8Array(cipherBuf))
+  };
+}
+
+export async function decryptRoomPayload(
+  key: CryptoKey,
+  envelope: { e2ee?: number; iv?: string; ct?: string }
+): Promise<Record<string, any> | null> {
+  if (envelope?.e2ee !== 1 || !envelope.iv || !envelope.ct || typeof crypto === 'undefined' || !crypto.subtle) {
+    return null;
+  }
+  try {
+    const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+    const iv = fromB64(envelope.iv);
+    const ct = fromB64(envelope.ct);
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+    return JSON.parse(new TextDecoder().decode(plainBuf));
+  } catch {
+    return null;
+  }
+}
+
 interface ConnectedGuest {
   id: string;
   name: string;

@@ -164,7 +164,7 @@ export class SketchApp {
   private zenMusicEnabled = false;
   private dynamicBrushScaling = true; // true = Relative to Screen (ikut zoom), false = Relative to Canvas
   private actionsTab: ActionsTab = 'canvas';
-  private activeBrushSetName = 'Pencils & Sketch';
+  private activeBrushSetName = 'Hero Brushes';
   private brushSearchQuery = '';
   private clusterExpanded = true;
   private galleryFilter: 'all' | 'mine' | 'shared' = 'all';
@@ -1395,14 +1395,26 @@ export class SketchApp {
   }
 
   private renderBrushesSheet(): void {
-    const setNames = ['Core & Zen!', ...PROCRAFT_SETS.map((s) => s.name)];
+    const setNames = ['Hero Brushes', 'Core & Zen!', ...PROCRAFT_SETS.map((s) => s.name)];
     const query = this.brushSearchQuery.trim().toLowerCase();
+
+    const heroBrushes = [
+      BRUSH_PRESETS.pencil,
+      BRUSH_PRESETS.inking,
+      BRUSH_PRESETS.marker,
+      BRUSH_PRESETS.watercolor,
+      BRUSH_PRESETS.airbrush,
+      BRUSH_PRESETS.eraser,
+      ...PROCRAFT_SETS.flatMap((s) => s.brushes.slice(0, 2))
+    ];
 
     const listBrushes = query
       ? [
           ...Object.values(BRUSH_PRESETS),
           ...PROCRAFT_SETS.flatMap((s) => s.brushes)
         ].filter((b) => b.name.toLowerCase().includes(query))
+      : this.activeBrushSetName === 'Hero Brushes'
+      ? heroBrushes
       : this.activeBrushSetName === 'Core & Zen!'
       ? Object.values(BRUSH_PRESETS)
       : PROCRAFT_SETS.find((s) => s.name === this.activeBrushSetName)?.brushes ?? [];

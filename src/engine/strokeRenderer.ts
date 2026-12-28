@@ -517,7 +517,8 @@ function normalizeRawPoints(
 
   const wasm = getWasmCore();
   if (wasm && typeof wasm.normalize_stroke_samples_wasm === 'function') {
-    const inPtr = wasm.alloc_float_buf(n * 12);
+    const alloc = wasm.alloc_input_float_buf ?? wasm.alloc_float_buf;
+    const inPtr = alloc(n * 12);
     const outPtr = inPtr + n * 9 * 4;
     const inView = new Float32Array(wasm.memory.buffer, inPtr, n * 9);
     for (let i = 0; i < n; i++) {
@@ -992,7 +993,8 @@ function decimateSamplesForZoom(
   const n = samples.length;
   const wasm = getWasmCore();
   if (wasm && typeof wasm.decimate_stroke_lod_wasm === 'function') {
-    const inPtr = wasm.alloc_float_buf(n * 4);
+    const alloc = wasm.alloc_input_float_buf ?? wasm.alloc_float_buf;
+    const inPtr = alloc(n * 4);
     const outIdxPtr = inPtr + n * 3 * 4;
     const inView = new Float32Array(wasm.memory.buffer, inPtr, n * 3);
     for (let i = 0; i < n; i++) {

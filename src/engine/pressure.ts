@@ -26,7 +26,8 @@ export function computeStrokePoints(
   const wasm = getWasmCore();
   if (wasm && typeof wasm.compute_stroke_points_wasm === 'function') {
     const n = rawPoints.length;
-    const inPtr = wasm.alloc_float_buf(n * 12);
+    const alloc = wasm.alloc_input_float_buf ?? wasm.alloc_float_buf;
+    const inPtr = alloc(n * 12);
     const outPtr = inPtr + n * 9 * 4;
     const inView = new Float32Array(wasm.memory.buffer, inPtr, n * 9);
     for (let i = 0; i < n; i++) {

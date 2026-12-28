@@ -129,7 +129,8 @@ export class PointFilter2D {
     let sy = y;
     const w = getWasmCore();
     if (w) {
-      const outPtr = w.alloc_float_buf(2);
+      const alloc = w.alloc_input_float_buf ?? w.alloc_float_buf;
+      const outPtr = alloc(2);
       w.one_euro_filter(x, y, timeStampMs, outPtr);
       const view = new Float32Array(w.memory.buffer, outPtr, 2);
       sx = view[0];

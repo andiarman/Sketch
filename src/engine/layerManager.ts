@@ -1,4 +1,3 @@
-import FloodFill from 'q-floodfill';
 import { applyCanvasFilter, type AdjustmentParams } from './adjustments';
 import { getPaperGrainPattern } from './proceduralAssets';
 import { computeStrokePoints } from './pressure';
@@ -19,6 +18,7 @@ import type {
 
 export const TILE_SIZE = 512;
 export const MAX_UNDO_STEPS = 50;
+const MAX_ACTIVE_LAYER_CACHES = 16;
 
 interface TilePatch {
   key: string;
@@ -603,9 +603,32 @@ export class LayerManager {
       wasm.flood_fill_rgba(ptr, workPx, workPx, px, py, fr, fg, fb, 255, tolerance);
       imgData.data.set(new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length));
     } else {
-      const ff = new FloodFill(imgData);
-      ff.fill(hexColor, px, py, tolerance);
-      imgData.data.set(ff.imageData.data);
+      // Pure-TS scanline fallback (no external q-floodfill dependency)
+      let c = hexColor.replace('#', '');
+      if (c.length === 3) c = c.split('').map((ch) => ch + ch).join('');
+      const num = parseInt(c, 16);
+      const fr = (num >> 16) & 255;
+      const fg = (num >> 8) & 255;
+      const fb = num & 255;
+      const d = imgData.data;
+      const sIdx = (py * workPx + px) * 4;
+      const [sr, sg, sb, sa] = [d[sIdx], d[sIdx + 1], d[sIdx + 2], d[sIdx + 3]];
+      if (Math.abs(sr - fr) > 2 || Math.abs(sg - fg) > 2 || Math.abs(sb - fb) > 2 || sa < 250) {
+        const seen = new Uint8Array(workPx * workPx);
+        const stack = [px, py];
+        while (stack.length > 0) {
+          const cy = stack.pop()!;
+          const cx = stack.pop()!;
+          if (cx < 0 || cy < 0 || cx >= workPx || cy >= workPx) continue;
+          const p = cy * workPx + cx;
+          if (seen[p]) continue;
+          const i = p * 4;
+          if (Math.max(Math.abs(d[i] - sr), Math.abs(d[i + 1] - sg), Math.abs(d[i + 2] - sb), Math.abs(d[i + 3] - sa)) > tolerance) continue;
+          seen[p] = 1;
+          d[i] = fr; d[i + 1] = fg; d[i + 2] = fb; d[i + 3] = 255;
+          stack.push(cx + 1, cy, cx - 1, cy, cx, cy + 1, cx, cy - 1);
+        }
+      }
     }
 
     // Jika mengisi menggunakan Reference Layer terpisah, tulis hanya piksel isi baru ke layer aktif
@@ -893,7 +916,21 @@ export class LayerManager {
     }
 
     if (cache && cache.version === curVer && cache.transformKey === curKey) {
+      // LRU refresh on hit
+      this.layerCaches.delete(layer.id);
+      this.layerCaches.set(layer.id, cache);
       return cache.canvas;
+    }
+    if (this.layerCaches.size > MAX_ACTIVE_LAYER_CACHES) {
+      const oldestId = this.layerCaches.keys().next().value;
+      if (oldestId && oldestId !== layer.id) {
+        const old = this.layerCaches.get(oldestId);
+        if (old) {
+          old.canvas.width = 0;
+          old.canvas.height = 0;
+        }
+        this.layerCaches.delete(oldestId);
+      }
     }
     if (fastNav && cache && cache.version === curVer && cache.transformKey !== '') {
       const bCtx = this.layerBufCtx;

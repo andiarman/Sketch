@@ -1,11 +1,12 @@
 import type { AnimFrameRole, AnimPlayMode, BlendMode, CanvasMode, VectorStrokeItem } from './types';
 
+const PRIMARY_DB_NAME = 'notesketch_db';
 const LEGACY_DB_NAME = 'notesketch13_db';
 const DB_VERSION = 4;
 const STORE_NAME = 'sketches';
 const DEVICE_ID_KEY = 'sketch_device_id';
 const DEVICE_LABEL_KEY = 'sketch_device_label';
-const MIGRATED_KEY = 'sketch_device_migrated_v1';
+const MIGRATED_KEY = 'sketch_device_migrated_v2';
 export const DEFAULT_PROJECT_ID = 'artwork-default';
 
 function generateDeviceId(): string {
@@ -71,7 +72,20 @@ export function setDeviceLabel(label: string): void {
 }
 
 export function getDeviceDbName(): string {
-  return `${LEGACY_DB_NAME}_${getOrCreateDeviceId()}`;
+  return PRIMARY_DB_NAME;
+}
+
+export async function ensurePersistentStorage(): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      let persisted = await navigator.storage.persisted();
+      if (!persisted) {
+        persisted = await navigator.storage.persist();
+      }
+      return persisted;
+    }
+  } catch {}
+  return false;
 }
 
 export interface SerializedTile {
@@ -138,11 +152,9 @@ function openRawDB(name: string): Promise<IDBDatabase> {
 
 let migrationPromise: Promise<void> | null = null;
 
-async function migrateLegacyIfNeeded(deviceDb: IDBDatabase): Promise<void> {
+async function readAllFromDbName(dbName: string): Promise<SavedSketchPayload[]> {
   try {
-    if (localStorage.getItem(MIGRATED_KEY) === '1') return;
-    localStorage.setItem(MIGRATED_KEY, '1');
-    const legacyDb = await openRawDB(LEGACY_DB_NAME);
+    const legacyDb = await openRawDB(dbName);
     const items = await new Promise<SavedSketchPayload[]>((resolve) => {
       if (!legacyDb.objectStoreNames.contains(STORE_NAME)) {
         resolve([]);
@@ -154,24 +166,62 @@ async function migrateLegacyIfNeeded(deviceDb: IDBDatabase): Promise<void> {
       req.onerror = () => resolve([]);
     });
     legacyDb.close();
-    if (items.length > 0) {
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+async function migrateLegacyIfNeeded(primaryDb: IDBDatabase): Promise<void> {
+  try {
+    void ensurePersistentStorage();
+    if (localStorage.getItem(MIGRATED_KEY) === '1') return;
+
+    const candidateNames = new Set<string>([LEGACY_DB_NAME]);
+    const devId = localStorage.getItem(DEVICE_ID_KEY);
+    if (devId) candidateNames.add(`${LEGACY_DB_NAME}_${devId}`);
+
+    if (typeof indexedDB.databases === 'function') {
+      try {
+        const dbs = await indexedDB.databases();
+        for (const info of dbs) {
+          if (info.name && info.name.startsWith(LEGACY_DB_NAME)) {
+            candidateNames.add(info.name);
+          }
+        }
+      } catch {}
+    }
+
+    const existing = new Map<string, SavedSketchPayload>();
+    for (const name of candidateNames) {
+      const rows = await readAllFromDbName(name);
+      for (const item of rows) {
+        const prev = existing.get(item.id);
+        if (!prev || item.updatedAt > prev.updatedAt) {
+          existing.set(item.id, item);
+        }
+      }
+    }
+
+    if (existing.size > 0) {
       await new Promise<void>((resolve) => {
-        const tx = deviceDb.transaction(STORE_NAME, 'readwrite');
+        const tx = primaryDb.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
-        for (const item of items) {
+        for (const item of existing.values()) {
           store.put(item);
         }
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       });
     }
+    localStorage.setItem(MIGRATED_KEY, '1');
   } catch {
     // Ignore migration errors on fresh devices
   }
 }
 
 async function openDB(): Promise<IDBDatabase> {
-  const db = await openRawDB(getDeviceDbName());
+  const db = await openRawDB(PRIMARY_DB_NAME);
   if (!migrationPromise) {
     migrationPromise = migrateLegacyIfNeeded(db);
   }

@@ -4,6 +4,7 @@ use std::slice;
 static mut PIXEL_BUF: Vec<u8> = Vec::new();
 static mut QUEUE_BUF: Vec<i32> = Vec::new();
 static mut FLOAT_BUF: Vec<f32> = Vec::new();
+static mut INPUT_FLOAT_BUF: Vec<f32> = Vec::new();
 
 #[no_mangle]
 pub extern "C" fn alloc_pixel_buf(len: usize) -> *mut u8 {
@@ -22,6 +23,16 @@ pub extern "C" fn alloc_float_buf(len: usize) -> *mut f32 {
             FLOAT_BUF.resize(len, 0.0);
         }
         FLOAT_BUF.as_mut_ptr()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn alloc_input_float_buf(len: usize) -> *mut f32 {
+    unsafe {
+        if INPUT_FLOAT_BUF.len() < len {
+            INPUT_FLOAT_BUF.resize(len, 0.0);
+        }
+        INPUT_FLOAT_BUF.as_mut_ptr()
     }
 }
 
