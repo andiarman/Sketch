@@ -2,7 +2,7 @@ import { applyCanvasFilter, type AdjustmentParams } from './adjustments';
 import { getPaperGrainPattern } from './proceduralAssets';
 import { computeStrokePoints } from './pressure';
 import { renderFlowerStroke, renderPerfectFreehandStroke } from './strokeRenderer';
-import { getWasmCore } from './wasmBridge';
+import { getWasmCore, getWasmU8View } from './wasmBridge';
 import type {
   AnimFrameRole,
   AnimPlayMode,
@@ -19,6 +19,13 @@ import type {
 export const TILE_SIZE = 512;
 export const MAX_UNDO_STEPS = 50;
 const MAX_ACTIVE_LAYER_CACHES = 16;
+const MAX_UNDO_RASTER_BYTES = 96 * 1024 * 1024;
+const MAX_EXPORT_DIM = 4096;
+
+function releaseCanvas(c: HTMLCanvasElement): void {
+  c.width = 0;
+  c.height = 0;
+}
 
 interface TilePatch {
   key: string;
@@ -119,6 +126,9 @@ export class LayerManager {
     this.layerBuf.height = Math.round(viewH * this.dpr);
     this.clipBaseBuf.width = this.layerBuf.width;
     this.clipBaseBuf.height = this.layerBuf.height;
+    for (const entry of this.layerCaches.values()) {
+      releaseCanvas(entry.canvas);
+    }
     this.layerCaches.clear();
   }
 
@@ -129,6 +139,9 @@ export class LayerManager {
 
   invalidateLayerCache(layerId?: string): void {
     if (!layerId) {
+      for (const entry of this.layerCaches.values()) {
+        releaseCanvas(entry.canvas);
+      }
       this.layerCaches.clear();
       return;
     }
@@ -182,7 +195,20 @@ export class LayerManager {
   deleteLayerAt(index: number): boolean {
     if (this.layers.length <= 1 || index < 0 || index >= this.layers.length) return false;
     const removed = this.layers.splice(index, 1)[0];
-    if (removed) this.layerCaches.delete(removed.id);
+    if (removed) {
+      const cached = this.layerCaches.get(removed.id);
+      if (cached) releaseCanvas(cached.canvas);
+      this.layerCaches.delete(removed.id);
+      this.layerVersions.delete(removed.id);
+    }
+    this.undoStack = this.undoStack.filter((e) => e.layerIndex !== index).map((e) => ({
+      ...e,
+      layerIndex: e.layerIndex > index ? e.layerIndex - 1 : e.layerIndex
+    }));
+    this.redoStack = this.redoStack.filter((e) => e.layerIndex !== index).map((e) => ({
+      ...e,
+      layerIndex: e.layerIndex > index ? e.layerIndex - 1 : e.layerIndex
+    }));
     this.activeIndex = Math.max(0, Math.min(this.activeIndex, this.layers.length - 1));
     return true;
   }
@@ -333,9 +359,25 @@ export class LayerManager {
     }
   }
 
+  private estimateHistoryBytes(): number {
+    let bytes = 0;
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (const e of stack) {
+        for (const p of e.patches) {
+          if (p.before) bytes += p.before.data.byteLength;
+          if (p.after) bytes += p.after.data.byteLength;
+        }
+      }
+    }
+    return bytes;
+  }
+
   private pushHistory(entry: HistoryEntry, skipInvalidate = false): void {
     this.undoStack.push(entry);
-    if (this.undoStack.length > MAX_UNDO_STEPS) {
+    while (
+      this.undoStack.length > MAX_UNDO_STEPS ||
+      (this.undoStack.length > 1 && this.estimateHistoryBytes() > MAX_UNDO_RASTER_BYTES)
+    ) {
       this.undoStack.shift();
     }
     this.redoStack = [];
@@ -370,9 +412,9 @@ export class LayerManager {
           tile.getContext('2d')?.putImageData(patch.before, 0, 0);
         }
       }
+      this.invalidateLayerCache(layer.id);
     }
     this.redoStack.push(entry);
-    this.invalidateLayerCache(layer.id);
     return true;
   }
 
@@ -393,9 +435,9 @@ export class LayerManager {
           tile.getContext('2d')?.putImageData(patch.after, 0, 0);
         }
       }
+      this.invalidateLayerCache(layer.id);
     }
     this.undoStack.push(entry);
-    this.invalidateLayerCache(layer.id);
     return true;
   }
 
@@ -599,9 +641,13 @@ export class LayerManager {
       const fg = (num >> 8) & 255;
       const fb = num & 255;
       const ptr = wasm.alloc_pixel_buf(imgData.data.length);
-      new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length).set(imgData.data);
-      wasm.flood_fill_rgba(ptr, workPx, workPx, px, py, fr, fg, fb, 255, tolerance);
-      imgData.data.set(new Uint8ClampedArray(wasm.memory.buffer, ptr, imgData.data.length));
+      const inView = getWasmU8View(ptr, imgData.data.length);
+      if (inView) {
+        inView.set(imgData.data);
+        wasm.flood_fill_rgba(ptr, workPx, workPx, px, py, fr, fg, fb, 255, tolerance);
+        const outView = getWasmU8View(ptr, imgData.data.length);
+        if (outView) imgData.data.set(outView);
+      }
     } else {
       // Pure-TS scanline fallback (no external q-floodfill dependency)
       let c = hexColor.replace('#', '');
@@ -665,6 +711,7 @@ export class LayerManager {
         wCtx.clearRect(0, 0, workPx, workPx);
         wCtx.drawImage(existingCanvas, 0, 0);
       }
+      releaseCanvas(existingCanvas);
     } else {
       wCtx.putImageData(imgData, 0, 0);
     }
@@ -697,6 +744,7 @@ export class LayerManager {
     }
 
     this.pushHistory({ layerIndex: this.activeIndex, patches });
+    releaseCanvas(work);
     return patches.length > 0;
   }
 
@@ -1071,10 +1119,11 @@ export class LayerManager {
       }
     }
 
-    const worldLeft = -transform.tx / transform.scale;
-    const worldTop = -transform.ty / transform.scale;
-    const worldRight = (viewW - transform.tx) / transform.scale;
-    const worldBottom = (viewH - transform.ty) / transform.scale;
+    const safeScale = Math.max(1e-6, transform.scale);
+    const worldLeft = -transform.tx / safeScale;
+    const worldTop = -transform.ty / safeScale;
+    const worldRight = (viewW - transform.tx) / safeScale;
+    const worldBottom = (viewH - transform.ty) / safeScale;
     const viewBounds: VectorBBox = { minX: worldLeft, minY: worldTop, maxX: worldRight, maxY: worldBottom };
 
     const tx0 = Math.floor(worldLeft / TILE_SIZE);
@@ -1265,17 +1314,25 @@ export class LayerManager {
     };
   }
 
+  private getSafeExportScale(bounds: { width: number; height: number }): number {
+    const rawW = Math.max(1, bounds.width * this.dpr);
+    const rawH = Math.max(1, bounds.height * this.dpr);
+    const fit = Math.min(1, MAX_EXPORT_DIM / rawW, MAX_EXPORT_DIM / rawH);
+    return this.dpr * fit;
+  }
+
   private renderLayerToFlatCanvas(
     layer: LayerItem,
-    bounds: { minX: number; minY: number; width: number; height: number }
+    bounds: { minX: number; minY: number; width: number; height: number },
+    exportScale = this.getSafeExportScale(bounds)
   ): HTMLCanvasElement {
     const out = document.createElement('canvas');
-    out.width = Math.round(bounds.width * this.dpr);
-    out.height = Math.round(bounds.height * this.dpr);
+    out.width = Math.max(1, Math.round(bounds.width * exportScale));
+    out.height = Math.max(1, Math.round(bounds.height * exportScale));
     const ctx = out.getContext('2d');
     if (ctx) {
       ctx.save();
-      ctx.setTransform(this.dpr, 0, 0, this.dpr, -bounds.minX * this.dpr, -bounds.minY * this.dpr);
+      ctx.setTransform(exportScale, 0, 0, exportScale, -bounds.minX * exportScale, -bounds.minY * exportScale);
       for (const [key, tile] of layer.tiles.entries()) {
         const { tx, ty } = parseTileKey(key);
         ctx.drawImage(tile, tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
@@ -1298,9 +1355,10 @@ export class LayerManager {
 
   async exportPngBlob(includeBg: boolean): Promise<Blob> {
     const bounds = this.getContentBounds();
+    const exportScale = this.getSafeExportScale(bounds);
     const out = document.createElement('canvas');
-    out.width = Math.round(bounds.width * this.dpr);
-    out.height = Math.round(bounds.height * this.dpr);
+    out.width = Math.max(1, Math.round(bounds.width * exportScale));
+    out.height = Math.max(1, Math.round(bounds.height * exportScale));
     const ctx = out.getContext('2d');
     if (!ctx) throw new Error('Gagal membuat canvas ekspor');
 
@@ -1310,13 +1368,15 @@ export class LayerManager {
     }
     for (const layer of this.layers) {
       if (!layer.visible || layer.opacity <= 0) continue;
-      const flat = this.renderLayerToFlatCanvas(layer, bounds);
+      const flat = this.renderLayerToFlatCanvas(layer, bounds, exportScale);
       ctx.globalAlpha = layer.opacity;
       ctx.globalCompositeOperation = layer.blendMode;
       ctx.drawImage(flat, 0, 0);
+      releaseCanvas(flat);
     }
     return new Promise((resolve, reject) => {
       out.toBlob((blob) => {
+        releaseCanvas(out);
         if (blob) resolve(blob);
         else reject(new Error('Gagal menghasilkan file PNG'));
       }, 'image/png');
@@ -1326,6 +1386,7 @@ export class LayerManager {
   async exportPsdBlob(): Promise<Blob> {
     const { writePsd } = await import('ag-psd');
     const bounds = this.getContentBounds();
+    const exportScale = this.getSafeExportScale(bounds);
     const toPsdBlend = (m: BlendMode) => {
       if (m === 'source-over') return 'normal';
       if (m === 'color-dodge') return 'color dodge';
@@ -1334,19 +1395,28 @@ export class LayerManager {
       if (m === 'soft-light') return 'soft light';
       return m;
     };
-    const buffer = writePsd({
-      width: Math.round(bounds.width * this.dpr),
-      height: Math.round(bounds.height * this.dpr),
-      children: this.layers.map((l) => ({
-        name: l.name,
-        hidden: !l.visible,
-        clipping: Boolean(l.clippingMask),
-        opacity: l.opacity,
-        blendMode: toPsdBlend(l.blendMode),
-        canvas: this.renderLayerToFlatCanvas(l, bounds)
-      }))
-    });
-    return new Blob([buffer], { type: 'application/octet-stream' });
+    const flatCanvases: HTMLCanvasElement[] = [];
+    try {
+      const buffer = writePsd({
+        width: Math.max(1, Math.round(bounds.width * exportScale)),
+        height: Math.max(1, Math.round(bounds.height * exportScale)),
+        children: this.layers.map((l) => {
+          const flat = this.renderLayerToFlatCanvas(l, bounds, exportScale);
+          flatCanvases.push(flat);
+          return {
+            name: l.name,
+            hidden: !l.visible,
+            clipping: Boolean(l.clippingMask),
+            opacity: l.opacity,
+            blendMode: toPsdBlend(l.blendMode),
+            canvas: flat
+          };
+        })
+      });
+      return new Blob([buffer], { type: 'application/octet-stream' });
+    } finally {
+      for (const c of flatCanvases) releaseCanvas(c);
+    }
   }
 
   async exportSvgBlob(): Promise<Blob> {
