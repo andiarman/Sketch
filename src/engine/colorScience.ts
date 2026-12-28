@@ -149,8 +149,7 @@ export function hexToOklch(hex: string): OklchColor {
   return { l: L, c: C, h: H };
 }
 
-export function oklchToHex(l: number, c: number, hDeg: number): string {
-  const hRad = (hDeg * Math.PI) / 180;
+function oklchToLinearRgb(l: number, c: number, hRad: number): [number, number, number] {
   const a = c * Math.cos(hRad);
   const b = c * Math.sin(hRad);
 
@@ -162,14 +161,43 @@ export function oklchToHex(l: number, c: number, hDeg: number): string {
   const m3 = m_ * m_ * m_;
   const s3 = s_ * s_ * s_;
 
-  const rLin = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
-  const gLin = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
-  const bLin = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3;
+  return [
+    4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+    -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+    -0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3
+  ];
+}
+
+export function oklchToHex(l: number, c: number, hDeg: number): string {
+  const hRad = (hDeg * Math.PI) / 180;
+  let [rLin, gLin, bLin] = oklchToLinearRgb(l, c, hRad);
+
+  // CSS Color 4 Gamut Mapping: binary-search Chroma down while preserving Lightness & Hue
+  const inGamut = (r: number, g: number, b: number) =>
+    r >= -0.001 && r <= 1.001 && g >= -0.001 && g <= 1.001 && b >= -0.001 && b <= 1.001;
+
+  if (!inGamut(rLin, gLin, bLin) && c > 0.0001) {
+    let low = 0;
+    let high = c;
+    for (let i = 0; i < 12; i++) {
+      const mid = (low + high) * 0.5;
+      const [tr, tg, tb] = oklchToLinearRgb(l, mid, hRad);
+      if (inGamut(tr, tg, tb)) {
+        low = mid;
+        rLin = tr;
+        gLin = tg;
+        bLin = tb;
+      } else {
+        high = mid;
+      }
+    }
+    [rLin, gLin, bLin] = oklchToLinearRgb(l, low, hRad);
+  }
 
   return rgbToHex(
-    linearToSrgb(rLin) * 255,
-    linearToSrgb(gLin) * 255,
-    linearToSrgb(bLin) * 255
+    linearToSrgb(Math.max(0, Math.min(1, rLin))) * 255,
+    linearToSrgb(Math.max(0, Math.min(1, gLin))) * 255,
+    linearToSrgb(Math.max(0, Math.min(1, bLin))) * 255
   );
 }
 

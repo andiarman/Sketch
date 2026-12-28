@@ -165,6 +165,7 @@ export class SketchApp {
   private dynamicBrushScaling = true; // true = Relative to Screen (ikut zoom), false = Relative to Canvas
   private actionsTab: ActionsTab = 'canvas';
   private activeBrushSetName = 'Hero Brushes';
+  private lastPenEventAt = 0;
   private brushSearchQuery = '';
   private clusterExpanded = true;
   private galleryFilter: 'all' | 'mine' | 'shared' = 'all';
@@ -743,12 +744,32 @@ export class SketchApp {
         return;
       }
       if (this.toolMode === 'select' && e.isPrimary) {
-        this.viewportEl.setPointerCapture(e.pointerId);
+        // 2026 Palm Rejection: ignore touch contacts while active stylus is near/down (+300ms grace),
+      // and reject oversized capacitive palm blobs (> 900 px^2) during an active stroke.
+      if (e.pointerType === 'pen') {
+        this.lastPenEventAt = performance.now();
+      } else if (e.pointerType === 'touch') {
+        if (performance.now() - this.lastPenEventAt < 300) return;
+        const contactArea = (e.width || 0) * (e.height || 0);
+        if (this.isDrawing && contactArea > 900) return;
+      }
+
+      this.viewportEl.setPointerCapture(e.pointerId);
         this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         const pos = this.clientToCanvas(e.clientX, e.clientY);
         this.selectionRect = { x: pos.x, y: pos.y, w: 0, h: 0 };
         this.isDrawing = true;
         return;
+      }
+
+      // 2026 Palm Rejection: ignore touch contacts while active stylus is near/down (+300ms grace),
+      // and reject oversized capacitive palm blobs (> 900 px^2) during an active stroke.
+      if (e.pointerType === 'pen') {
+        this.lastPenEventAt = performance.now();
+      } else if (e.pointerType === 'touch') {
+        if (performance.now() - this.lastPenEventAt < 300) return;
+        const contactArea = (e.width || 0) * (e.height || 0);
+        if (this.isDrawing && contactArea > 900) return;
       }
 
       this.viewportEl.setPointerCapture(e.pointerId);
