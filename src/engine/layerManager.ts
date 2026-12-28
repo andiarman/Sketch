@@ -1,5 +1,6 @@
 import FloodFill from 'q-floodfill';
 import { applyCanvasFilter, type AdjustmentParams } from './adjustments';
+import { getPaperGrainPattern } from './proceduralAssets';
 import { computeStrokePoints } from './pressure';
 import { renderFlowerStroke, renderPerfectFreehandStroke } from './strokeRenderer';
 import { getWasmCore } from './wasmBridge';
@@ -10,6 +11,7 @@ import type {
   CanvasMode,
   CanvasTransform,
   LayerItem,
+  PaperGrainKind,
   ThumbSettings,
   VectorBBox,
   VectorStrokeItem
@@ -62,6 +64,13 @@ export class LayerManager {
       return localStorage.getItem('sketch_default_bg') || '#1c1f26';
     } catch {
       return '#1c1f26';
+    }
+  })();
+  paperGrain: PaperGrainKind = (() => {
+    try {
+      return (localStorage.getItem('sketch_paper_grain') as PaperGrainKind) || 'sketch';
+    } catch {
+      return 'sketch';
     }
   })();
   canvasMode: CanvasMode = 'infinity';
@@ -1011,6 +1020,18 @@ export class LayerManager {
     } else {
       targetCtx.fillStyle = this.backgroundColor;
       targetCtx.fillRect(0, 0, viewW * this.dpr, viewH * this.dpr);
+    }
+
+    if (this.paperGrain !== 'none') {
+      const pat = getPaperGrainPattern(targetCtx, this.paperGrain);
+      if (pat) {
+        targetCtx.save();
+        targetCtx.globalAlpha = this.paperGrain === 'coldpress' ? 0.11 : 0.08;
+        targetCtx.globalCompositeOperation = 'overlay';
+        targetCtx.fillStyle = pat;
+        targetCtx.fillRect(0, 0, viewW * this.dpr, viewH * this.dpr);
+        targetCtx.restore();
+      }
     }
 
     const worldLeft = -transform.tx / transform.scale;

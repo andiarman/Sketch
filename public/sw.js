@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sketch-v74';
+const CACHE_NAME = 'sketch-v75';
 const CORE_ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {

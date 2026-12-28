@@ -81,6 +81,7 @@ import type {
   CanvasMode,
   CanvasTransform,
   GuideMode,
+  PaperGrainKind,
   RawInputPoint,
   RecordedStroke,
   SymmetryMode,
@@ -182,6 +183,8 @@ export class SketchApp {
   private selectionRect: { x: number; y: number; w: number; h: number } | null = null;
   private guideMode: GuideMode = 'none';
   private symmetryMode: SymmetryMode = 'none';
+  private mirrorView = false;
+  private valueCheck = false;
   private rulerState: RulerState = createDefaultRulerState();
   private rulerDragMode: RulerHitPart = null;
   private rulerDragStartWorld = { x: 0, y: 0 };
@@ -1334,13 +1337,24 @@ export class SketchApp {
     this.layers.compositeViewport(this.displayCtx, this.transform, this.logicalW, this.logicalH, fastNav);
   }
 
+  private spawnGestureRipple(label: string): void {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(3);
+    } catch {}
+    const el = document.createElement('div');
+    el.className = 'gesture-ripple';
+    el.textContent = label;
+    document.body.appendChild(el);
+    window.setTimeout(() => el.remove(), 480);
+  }
+
   private performUndo(): void {
     if (this.layers.undo()) {
       this.compositeAll();
       this.updateTopBarState();
       this.updateActiveFrameThumbnail();
       this.scheduleAutoSave();
-      this.showToast('Undo');
+      this.spawnGestureRipple('↶ Undo');
     }
   }
 
@@ -1350,7 +1364,7 @@ export class SketchApp {
       this.updateTopBarState();
       this.updateActiveFrameThumbnail();
       this.scheduleAutoSave();
-      this.showToast('Redo');
+      this.spawnGestureRipple('↷ Redo');
     }
   }
 
@@ -2083,6 +2097,24 @@ export class SketchApp {
             <input type="color" id="layer-bg-color" value="${this.layers.backgroundColor}" title="Custom Canvas Color" style="width:28px;height:24px;border:none;background:none;padding:0;cursor:pointer" />
           </div>
         </div>
+        <div class="setting-row" style="gap:6px;flex-wrap:wrap">
+          <span>Paper Texture</span>
+          <div style="display:flex;gap:4px">
+            ${(
+              [
+                ['none', 'Smooth'],
+                ['sketch', 'Sketch'],
+                ['coldpress', 'Cold-Press'],
+                ['kraft', 'Kraft']
+              ] as Array<[PaperGrainKind, string]>
+            )
+              .map(
+                ([k, lbl]) =>
+                  `<button class="pc-pill-btn" data-paper-grain="${k}" style="font-size:11px;padding:4px 8px;${this.layers.paperGrain === k ? 'background:var(--pc-accent);color:#fff' : ''}">${lbl}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
       </div>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
@@ -2115,6 +2147,15 @@ export class SketchApp {
       try { localStorage.setItem('sketch_default_bg', hex); } catch {}
       this.compositeAll();
       this.scheduleAutoSave();
+    });
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-paper-grain]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const g = btn.dataset.paperGrain as PaperGrainKind;
+        this.layers.paperGrain = g;
+        try { localStorage.setItem('sketch_paper_grain', g); } catch {}
+        this.compositeAll();
+        this.renderLayersSheet();
+      });
     });
     this.getEl('btn-dup-layer').addEventListener('click', () => {
       if (!this.canEditActiveLayer()) return;
@@ -2262,7 +2303,10 @@ export class SketchApp {
               <option value="none" ${this.symmetryMode === 'none' ? 'selected' : ''}>Off</option>
               <option value="vertical" ${this.symmetryMode === 'vertical' ? 'selected' : ''}>Vertical</option>
               <option value="horizontal" ${this.symmetryMode === 'horizontal' ? 'selected' : ''}>Horizontal</option>
-              <option value="quad" ${this.symmetryMode === 'quad' ? 'selected' : ''}>Quadrant</option>
+              <option value="quad" ${this.symmetryMode === 'quad' ? 'selected' : ''}>Quadrant (4x)</option>
+              <option value="radial6" ${this.symmetryMode === 'radial6' ? 'selected' : ''}>Mandala (6x)</option>
+              <option value="radial8" ${this.symmetryMode === 'radial8' ? 'selected' : ''}>Mandala (8x)</option>
+              <option value="radial12" ${this.symmetryMode === 'radial12' ? 'selected' : ''}>Kaleidoscope (12x)</option>
             </select>
           </div>
           <div class="setting-row">
@@ -3662,10 +3706,20 @@ export class SketchApp {
       { label: `${pcSvg('wand', 14)} Adjust`, fn: () => this.openSheet('adjust') },
       { label: `${pcSvg('bucket', 14)} Fill`, fn: () => { this.setToolMode('fill'); this.showToast('Bucket Fill'); } },
       { label: `${pcSvg('symmetry', 14)} Symmetry`, fn: () => {
-        const order: SymmetryMode[] = ['none', 'vertical', 'horizontal', 'quad'];
+        const order: SymmetryMode[] = ['none', 'vertical', 'horizontal', 'quad', 'radial6', 'radial8', 'radial12'];
         this.symmetryMode = order[(order.indexOf(this.symmetryMode) + 1) % order.length];
         this.drawGuidesOverlay();
         this.showToast(`Symmetry: ${this.symmetryMode}`);
+      }},
+      { label: `${pcSvg('symmetry', 14)} Mirror`, fn: () => {
+        this.mirrorView = !this.mirrorView;
+        document.getElementById('canvas-stage')?.classList.toggle('stage-mirror', this.mirrorView);
+        this.showToast(this.mirrorView ? 'Mirror Check: ON' : 'Mirror Check: OFF');
+      }},
+      { label: `${pcSvg('eye', 14)} Value`, fn: () => {
+        this.valueCheck = !this.valueCheck;
+        document.getElementById('canvas-stage')?.classList.toggle('stage-grayscale', this.valueCheck);
+        this.showToast(this.valueCheck ? 'Grayscale Value Check: ON' : 'Grayscale Value Check: OFF');
       }},
       { label: `${pcSvg('ruler', 14)} Rulers`, fn: () => {
         const order: RulerKind[] = ['none', 'straight', 'luban', 'circle', 'luopan', 'triangle', 'golden'];
@@ -3721,11 +3775,29 @@ export class SketchApp {
 
   private expandSymmetryPoints(pts: RawInputPoint[], mode: SymmetryMode): RawInputPoint[][] {
     if (mode === 'none') return [pts];
+    const cx = this.logicalW * 0.5;
+    const cy = this.logicalH * 0.5;
     const mirrorX = (arr: RawInputPoint[]) => arr.map((p) => ({ ...p, x: this.logicalW - p.x }));
     const mirrorY = (arr: RawInputPoint[]) => arr.map((p) => ({ ...p, y: this.logicalH - p.y }));
     if (mode === 'vertical') return [pts, mirrorX(pts)];
     if (mode === 'horizontal') return [pts, mirrorY(pts)];
-    return [pts, mirrorX(pts), mirrorY(pts), mirrorX(mirrorY(pts))];
+    if (mode === 'quad') return [pts, mirrorX(pts), mirrorY(pts), mirrorX(mirrorY(pts))];
+
+    const sectors = mode === 'radial12' ? 12 : mode === 'radial8' ? 8 : 6;
+    const out: RawInputPoint[][] = [];
+    for (let s = 0; s < sectors; s++) {
+      const ang = (s * Math.PI * 2) / sectors;
+      const cos = Math.cos(ang);
+      const sin = Math.sin(ang);
+      out.push(
+        pts.map((p) => {
+          const dx = p.x - cx;
+          const dy = p.y - cy;
+          return { ...p, x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
+        })
+      );
+    }
+    return out;
   }
 
   private drawGuidesOverlay(): void {
@@ -3794,6 +3866,27 @@ export class SketchApp {
       ctx.moveTo(left, this.logicalH * 0.5);
       ctx.lineTo(right, this.logicalH * 0.5);
       ctx.stroke();
+    }
+    if (this.symmetryMode === 'radial6' || this.symmetryMode === 'radial8' || this.symmetryMode === 'radial12') {
+      const sectors = this.symmetryMode === 'radial12' ? 12 : this.symmetryMode === 'radial8' ? 8 : 6;
+      const cx = this.logicalW * 0.5;
+      const cy = this.logicalH * 0.5;
+      const radLen = Math.max(this.logicalW, this.logicalH) * 2 / Math.max(0.05, scale);
+      ctx.strokeStyle = 'rgba(168, 85, 247, 0.55)';
+      ctx.lineWidth = 1.3 / scale;
+      ctx.setLineDash([5 / scale, 5 / scale]);
+      for (let s = 0; s < sectors; s++) {
+        const ang = (s * Math.PI * 2) / sectors;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(ang) * radLen, cy + Math.sin(ang) * radLen);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4 / scale, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(168, 85, 247, 0.85)';
+      ctx.fill();
     }
 
     if (this.selectionRect) {
@@ -3948,7 +4041,37 @@ export class SketchApp {
       this.showToast('No strokes recorded yet');
       return;
     }
-    this.showToast(`Time-Lapse (${this.recordedStrokes.length} strokes)...`);
+    let stopped = false;
+    let paused = false;
+    let speed = 1;
+    const total = this.recordedStrokes.length;
+
+    document.getElementById('timelapse-hud')?.remove();
+    const hud = document.createElement('div');
+    hud.id = 'timelapse-hud';
+    hud.className = 'timelapse-hud';
+    hud.innerHTML = `
+      <button class="pc-pill-btn" id="tl-pause" style="padding:3px 9px">Pause</button>
+      <button class="pc-pill-btn" id="tl-speed" style="padding:3px 9px">1x</button>
+      <span id="tl-prog">0 / ${total}</span>
+      <button class="pc-pill-btn" id="tl-stop" style="padding:3px 9px;color:var(--pc-danger)">Stop</button>
+    `;
+    document.body.appendChild(hud);
+    const pauseBtn = hud.querySelector('#tl-pause') as HTMLButtonElement;
+    const speedBtn = hud.querySelector('#tl-speed') as HTMLButtonElement;
+    const progEl = hud.querySelector('#tl-prog') as HTMLElement;
+    pauseBtn.addEventListener('click', () => {
+      paused = !paused;
+      pauseBtn.textContent = paused ? 'Play' : 'Pause';
+    });
+    speedBtn.addEventListener('click', () => {
+      speed = speed === 1 ? 2 : speed === 2 ? 4 : 1;
+      speedBtn.textContent = `${speed}x`;
+    });
+    hud.querySelector('#tl-stop')?.addEventListener('click', () => {
+      stopped = true;
+    });
+
     const ctx = this.displayCtx;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -3963,7 +4086,12 @@ export class SketchApp {
       this.transform.ty * this.layers.dpr
     );
 
-    for (const rec of this.recordedStrokes) {
+    for (let i = 0; i < total; i++) {
+      while (paused && !stopped) {
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      if (stopped) break;
+      const rec = this.recordedStrokes[i];
       const preset = { ...getBrushPreset(rec.brushId), size: rec.size };
       const symStrokes = this.expandSymmetryPoints(rec.points, rec.symmetry);
       for (const pts of symStrokes) {
@@ -3974,10 +4102,12 @@ export class SketchApp {
           renderPerfectFreehandStroke(ctx, pts, preset, rec.color, this.thumbSettings.pressureMode, true);
         }
       }
-      await new Promise((r) => setTimeout(r, 85));
+      progEl.textContent = `${i + 1} / ${total}`;
+      await new Promise((r) => setTimeout(r, Math.max(15, Math.round(85 / speed))));
     }
     ctx.restore();
-    window.setTimeout(() => this.compositeAll(), 700);
+    hud.remove();
+    window.setTimeout(() => this.compositeAll(), stopped ? 50 : 600);
   }
 
   private scheduleAutoSave(): void {

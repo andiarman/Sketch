@@ -210,6 +210,55 @@ export function applyImpastoReliefToBuffer(
   ctx.putImageData(imgData, 0, 0);
 }
 
+const paperGrainTileCache = new Map<string, HTMLCanvasElement>();
+
+export function getPaperGrainPattern(
+  ctx: CanvasRenderingContext2D,
+  kind: 'none' | 'sketch' | 'coldpress' | 'kraft'
+): CanvasPattern | null {
+  if (kind === 'none') return null;
+  let tile = paperGrainTileCache.get(kind);
+  if (!tile) {
+    tile = document.createElement('canvas');
+    tile.width = 256;
+    tile.height = 256;
+    const tCtx = tile.getContext('2d');
+    if (!tCtx) return null;
+    const img = tCtx.createImageData(256, 256);
+    const d = img.data;
+    let seed = kind === 'sketch' ? 4111 : kind === 'coldpress' ? 7919 : 9371;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let y = 0; y < 256; y++) {
+      for (let x = 0; x < 256; x++) {
+        const idx = (y * 256 + x) * 4;
+        const n = rand();
+        let v = 128;
+        if (kind === 'sketch') {
+          const tooth = Math.sin(x * 0.35 + y * 0.15) * 18 + (n - 0.5) * 75;
+          v = Math.max(0, Math.min(255, 128 + tooth));
+        } else if (kind === 'coldpress') {
+          const wave = Math.sin(x * 0.18) * Math.cos(y * 0.18) * 32 + (n - 0.5) * 90;
+          v = Math.max(0, Math.min(255, 128 + wave));
+        } else {
+          // kraft fiber flecks
+          const fiber = (x % 13 === 0 || y % 17 === 0 ? -24 : 0) + (n - 0.5) * 85;
+          v = Math.max(0, Math.min(255, 128 + fiber));
+        }
+        d[idx] = v;
+        d[idx + 1] = v;
+        d[idx + 2] = v;
+        d[idx + 3] = 255;
+      }
+    }
+    tCtx.putImageData(img, 0, 0);
+    paperGrainTileCache.set(kind, tile);
+  }
+  return ctx.createPattern(tile, 'repeat');
+}
+
 /**
  * Menghasilkan offscreen stamp sprite 256x256 bertinta `color` untuk 16+ tipe kuas & shape.
  */
