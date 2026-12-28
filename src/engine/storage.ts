@@ -145,6 +145,8 @@ export interface SavedSketchPayload {
   layers: SerializedLayer[];
 }
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openRawDB(name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(name, DB_VERSION);
@@ -154,8 +156,19 @@ function openRawDB(name: string): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        if (name === PRIMARY_DB_NAME) cachedDbPromise = null;
+      };
+      db.onclose = () => {
+        if (name === PRIMARY_DB_NAME) cachedDbPromise = null;
+      };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('IndexedDB blocked by another open tab'));
   });
 }
 
@@ -182,60 +195,88 @@ async function readAllFromDbName(dbName: string): Promise<SavedSketchPayload[]> 
 }
 
 async function migrateLegacyIfNeeded(primaryDb: IDBDatabase): Promise<void> {
-  try {
-    void ensurePersistentStorage();
-    if (localStorage.getItem(MIGRATED_KEY) === '1') return;
+  const runMigration = async () => {
+    try {
+      void ensurePersistentStorage();
+      if (localStorage.getItem(MIGRATED_KEY) === '1') return;
 
-    const candidateNames = new Set<string>([LEGACY_DB_NAME]);
-    const devId = localStorage.getItem(DEVICE_ID_KEY);
-    if (devId) candidateNames.add(`${LEGACY_DB_NAME}_${devId}`);
+      const candidateNames = new Set<string>([LEGACY_DB_NAME]);
+      const devId = localStorage.getItem(DEVICE_ID_KEY);
+      if (devId) candidateNames.add(`${LEGACY_DB_NAME}_${devId}`);
 
-    if (typeof indexedDB.databases === 'function') {
-      try {
-        const dbs = await indexedDB.databases();
-        for (const info of dbs) {
-          if (info.name && info.name.startsWith(LEGACY_DB_NAME)) {
-            candidateNames.add(info.name);
+      if (typeof indexedDB.databases === 'function') {
+        try {
+          const dbs = await indexedDB.databases();
+          for (const info of dbs) {
+            if (info.name && info.name.startsWith(LEGACY_DB_NAME)) {
+              candidateNames.add(info.name);
+            }
           }
-        }
-      } catch {}
-    }
-
-    const existing = new Map<string, SavedSketchPayload>();
-    for (const name of candidateNames) {
-      const rows = await readAllFromDbName(name);
-      for (const item of rows) {
-        const prev = existing.get(item.id);
-        if (!prev || item.updatedAt > prev.updatedAt) {
-          existing.set(item.id, item);
+        } catch (err) {
+          console.warn('[storage] indexedDB.databases() unavailable:', err);
         }
       }
-    }
 
-    if (existing.size > 0) {
-      await new Promise<void>((resolve) => {
-        const tx = primaryDb.transaction(STORE_NAME, 'readwrite');
-        const store = tx.objectStore(STORE_NAME);
-        for (const item of existing.values()) {
-          store.put(item);
+      const existing = new Map<string, SavedSketchPayload>();
+      for (const name of candidateNames) {
+        const rows = await readAllFromDbName(name);
+        for (const item of rows) {
+          const prev = existing.get(item.id);
+          if (!prev || item.updatedAt > prev.updatedAt) {
+            existing.set(item.id, item);
+          }
         }
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      });
+      }
+
+      let migrationOk = true;
+      if (existing.size > 0) {
+        migrationOk = await new Promise<boolean>((resolve) => {
+          const tx = primaryDb.transaction(STORE_NAME, 'readwrite');
+          const store = tx.objectStore(STORE_NAME);
+          for (const item of existing.values()) {
+            const getReq = store.get(item.id);
+            getReq.onsuccess = () => {
+              const cur = getReq.result as SavedSketchPayload | undefined;
+              if (!cur || item.updatedAt > cur.updatedAt) {
+                store.put(item);
+              }
+            };
+          }
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+        });
+      }
+      if (migrationOk) {
+        localStorage.setItem(MIGRATED_KEY, '1');
+      }
+    } catch (err) {
+      console.warn('[storage] Legacy migration skipped:', err);
     }
-    localStorage.setItem(MIGRATED_KEY, '1');
-  } catch {
-    // Ignore migration errors on fresh devices
+  };
+
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    await navigator.locks.request('sketch-legacy-migration', runMigration);
+  } else {
+    await runMigration();
   }
 }
 
 async function openDB(): Promise<IDBDatabase> {
-  const db = await openRawDB(PRIMARY_DB_NAME);
-  if (!migrationPromise) {
-    migrationPromise = migrateLegacyIfNeeded(db);
+  if (!cachedDbPromise) {
+    cachedDbPromise = (async () => {
+      const db = await openRawDB(PRIMARY_DB_NAME);
+      if (!migrationPromise) {
+        migrationPromise = migrateLegacyIfNeeded(db);
+      }
+      await migrationPromise;
+      return db;
+    })().catch((err) => {
+      cachedDbPromise = null;
+      throw err;
+    });
   }
-  await migrationPromise;
-  return db;
+  return cachedDbPromise;
 }
 
 export async function getStorageQuotaInfo(): Promise<{ usedMB: number; quotaMB: number; percent: number } | null> {
@@ -263,7 +304,9 @@ export async function saveSketchToDB(payload: SavedSketchPayload): Promise<void>
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).put(payload);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
+      tx.onabort = () =>
+        reject(tx.error ?? new DOMException('Storage quota exceeded or aborted', 'QuotaExceededError'));
     });
   };
   if (typeof navigator !== 'undefined' && navigator.locks?.request) {
@@ -286,24 +329,46 @@ export async function listSketchesFromDB(): Promise<SavedSketchPayload[]> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).getAll();
+    const req = tx.objectStore(STORE_NAME).openCursor();
+    const list: SavedSketchPayload[] = [];
     req.onsuccess = () => {
-      const list = (req.result as SavedSketchPayload[]) ?? [];
-      list.sort((a, b) => b.updatedAt - a.updatedAt);
-      resolve(list);
+      const cursor = req.result;
+      if (cursor) {
+        const val = cursor.value as SavedSketchPayload;
+        // Strip heavy tile blobs & vectors so gallery listing stays lightweight on 6GB mobile
+        list.push({
+          ...val,
+          layers: (val.layers ?? []).map((l) => ({
+            ...l,
+            vectors: undefined,
+            tiles: []
+          }))
+        });
+        cursor.continue();
+      } else {
+        list.sort((a, b) => b.updatedAt - a.updatedAt);
+        resolve(list);
+      }
     };
     req.onerror = () => reject(req.error);
   });
 }
 
 export async function deleteSketchFromDB(id: string): Promise<void> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const remove = async () => {
+    const db = await openDB();
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB delete failed'));
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB delete aborted'));
+    });
+  };
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    return navigator.locks.request(`sketch-project-${id}`, remove);
+  }
+  return remove();
 }
 
 export function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
