@@ -389,21 +389,19 @@ pub extern "C" fn apply_world_grain_rgba(
     let h = height as usize;
 
     unsafe {
-        for y in 0..h {
+        for (y, row) in buf.chunks_exact_mut(w * 4).enumerate() {
             let gy = ((origin_y + y as i32) & 255) as usize;
-            let row_off = y * w;
-            let g_row = gy * 256;
-            for x in 0..w {
-                let idx = (row_off + x) * 4;
-                let a = buf[idx + 3];
+            let g_row = &GRAIN_256[(gy * 256)..(gy * 256 + 256)];
+            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+                let a = px[3];
                 if a == 0 {
                     continue;
                 }
                 let gx = ((origin_x + x as i32) & 255) as usize;
-                let g = GRAIN_256[g_row + gx] as f32 / 255.0;
+                let g = g_row[gx] as f32 / 255.0;
                 // Modulate alpha by paper tooth: valleys reduce alpha, peaks preserve
                 let factor = 1.0 - d * (1.0 - g);
-                buf[idx + 3] = ((a as f32) * factor).clamp(0.0, 255.0) as u8;
+                px[3] = ((a as f32) * factor).clamp(0.0, 255.0) as u8;
             }
         }
     }
@@ -436,22 +434,21 @@ pub extern "C" fn apply_pencil_graphite_tooth_rgba(
     let h = height as usize;
 
     unsafe {
-        for y in 0..h {
+        let inv_denom = 1.0 / (1.0 - threshold).max(0.15);
+        for (y, row) in buf.chunks_exact_mut(w * 4).enumerate() {
             let gy = ((origin_y + y as i32) & 255) as usize;
-            let row_off = y * w;
-            let g_row = gy * 256;
-            for x in 0..w {
-                let idx = (row_off + x) * 4;
-                let a = buf[idx + 3];
+            let g_row = &GRAIN_256[(gy * 256)..(gy * 256 + 256)];
+            for (x, px) in row.chunks_exact_mut(4).enumerate() {
+                let a = px[3];
                 if a == 0 {
                     continue;
                 }
                 let gx = ((origin_x + x as i32) & 255) as usize;
-                let tooth = GRAIN_256[g_row + gx] as f32 / 255.0;
-                let contact = ((tooth - threshold) / (1.0 - threshold).max(0.15)).clamp(0.0, 1.0);
+                let tooth = g_row[gx] as f32 / 255.0;
+                let contact = ((tooth - threshold) * inv_denom).clamp(0.0, 1.0);
                 // Preserve subtle paper valley sparkle even at full pressure
                 let factor = (1.0 - d) + d * contact * (0.65 + 0.35 * p);
-                buf[idx + 3] = ((a as f32) * factor).clamp(0.0, 255.0) as u8;
+                px[3] = ((a as f32) * factor).clamp(0.0, 255.0) as u8;
             }
         }
     }
@@ -629,6 +626,7 @@ pub extern "C" fn normalize_stroke_samples_wasm(
     }
     let use_area = pressure_mode == 2 && has_area;
     let mut prev_touch_p = 0.34f32;
+    let mut prev_tilt_angle = 0.66f32;
 
     for i in 0..count {
         let b = i * 9;
@@ -643,12 +641,18 @@ pub extern "C" fn normalize_stroke_samples_wasm(
 
         let mut pressure = raw_p;
         let mut tilt_factor = 0.0f32;
-        let mut tilt_angle = 0.0f32;
+        let mut tilt_angle = prev_tilt_angle;
 
         if has_pen {
             let tilt_deg = (tx * tx + ty * ty).sqrt();
-            tilt_factor = (tilt_deg / 65.0).min(1.0);
-            tilt_angle = ty.atan2(tx);
+            if tilt_deg < 4.0 {
+                tilt_factor = 0.0;
+                tilt_angle = prev_tilt_angle;
+            } else {
+                tilt_factor = (tilt_deg / 65.0).min(1.0);
+                tilt_angle = ty.atan2(tx);
+                prev_tilt_angle = tilt_angle;
+            }
             pressure = (raw_p * (1.0 + tilt_factor * 0.3)).clamp(0.04, 1.0);
         } else if use_area {
             let area = w * h;
@@ -1016,6 +1020,35 @@ mod tests {
         // Transparent outer pixels remain completely transparent (no dark fringing)
         assert_eq!(img[3], 0);
         assert_eq!(img[0], 0);
+    }
+
+    #[test]
+    fn test_wet_mix_transparent_and_solid_edges() {
+        let empty = vec![0u8; 4 * 4 * 4];
+        let mut out = [0.0f32; 4];
+        assert_eq!(wet_mix_sample_rgba(empty.as_ptr(), 4, 4, 2, 2, 2, out.as_mut_ptr()), 0);
+        // Pure black solid pixels must not produce NaN
+        let mut black = vec![0u8; 4 * 4 * 4];
+        for px in black.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        assert_eq!(wet_mix_sample_rgba(black.as_ptr(), 4, 4, 2, 2, 2, out.as_mut_ptr()), 1);
+        assert!(out.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn test_normalize_stroke_tilt_deadzone_and_dt_zero() {
+        // 2 pen samples: first nearly vertical (1 deg -> deadzone), second tilted (30 deg)
+        let inp: [f32; 18] = [
+            0.0, 0.0, 10.0, 0.5, 1.0, 1.0, 1.0, 0.5, 0.5,
+            10.0, 0.0, 10.0, 0.6, 1.0, 1.0, 1.0, 30.0, 0.0,
+        ];
+        let mut out = [0.0f32; 6];
+        normalize_stroke_samples_wasm(inp.as_ptr(), 2, 0, 0, 0.0, 0.0, 0.0, out.as_mut_ptr());
+        assert_eq!(out[1], 0.0); // deadzone tiltFactor == 0
+        assert!((out[2] - 0.66).abs() < 1e-4); // locked to previous azimuth
+        assert!(out[4] > 0.4); // 30 deg tilt active
+        assert!(out.iter().all(|v| v.is_finite()));
     }
 }
 

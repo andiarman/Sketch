@@ -1,5 +1,6 @@
 import { getStroke } from 'perfect-freehand';
 import { deriveStrokeSeed, mulberry32, pickMipmapSprite } from './brushMipmap';
+import { computeStylusTilt } from './desktopInput';
 import {
   PROCEDURAL_FLOWERS,
   applyImpastoReliefToBuffer,
@@ -570,18 +571,18 @@ function normalizeRawPoints(
 
   const out: NormalizedSample[] = [];
   let prevTouchPressure = 0.34;
+  let prevTiltAngle = 0.66;
   for (let i = 0; i < rawPoints.length; i++) {
     const p = rawPoints[i];
     let pressure = p.pressure;
     let tiltFactor = 0;
-    let tiltAngle = 0;
+    let tiltAngle = prevTiltAngle;
 
     if (hasPenPointer) {
-      const tx = p.tiltX ?? 0;
-      const ty = p.tiltY ?? 0;
-      const tiltDeg = Math.hypot(tx, ty);
-      tiltFactor = Math.min(1, tiltDeg / 65);
-      tiltAngle = Math.atan2(ty, tx);
+      const tilt = computeStylusTilt(p.tiltX, p.tiltY, prevTiltAngle);
+      tiltFactor = tilt.tiltFactor;
+      tiltAngle = tilt.azimuthRad;
+      prevTiltAngle = tiltAngle;
       pressure = Math.max(0.04, Math.min(1, p.pressure * (1 + tiltFactor * 0.3)));
     } else if (useArea) {
       const area = p.width * p.height;
