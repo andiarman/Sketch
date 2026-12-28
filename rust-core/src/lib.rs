@@ -386,7 +386,6 @@ pub extern "C" fn apply_world_grain_rgba(
     let buf = unsafe { slice::from_raw_parts_mut(ptr, total) };
     let d = depth01.clamp(0.0, 1.0);
     let w = width as usize;
-    let h = height as usize;
 
     unsafe {
         for (y, row) in buf.chunks_exact_mut(w * 4).enumerate() {
@@ -431,7 +430,6 @@ pub extern "C" fn apply_pencil_graphite_tooth_rgba(
     // Higher pressure lowers the heightmap threshold so graphite bleeds into valleys
     let threshold = (1.0 - p) * 0.52 * d;
     let w = width as usize;
-    let h = height as usize;
 
     unsafe {
         let inv_denom = 1.0 / (1.0 - threshold).max(0.15);

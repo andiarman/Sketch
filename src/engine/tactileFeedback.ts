@@ -1,3 +1,4 @@
+import { isAndroidNative, triggerNativeHaptic } from './androidBridge';
 import type { BrushEngineKind } from './types';
 
 interface EngineAcousticProfile {
@@ -33,6 +34,7 @@ export class TactileBrushFeedback {
   private gain: GainNode | null = null;
   private enabled = true;
   private hapticDistAccum = 0;
+  private lastHapticAt = 0;
 
   constructor() {
     try {
@@ -107,8 +109,9 @@ export class TactileBrushFeedback {
     if (!this.enabled) return;
     this.ensureAudio();
     try {
-      if (pointerType === 'touch' && typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate(4);
+      if (pointerType === 'touch') {
+        if (isAndroidNative()) triggerNativeHaptic(8, 55);
+        else if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(4);
       }
     } catch {}
   }
@@ -138,12 +141,13 @@ export class TactileBrushFeedback {
 
     if (profile.hapticStepPx > 0 && pointerType === 'touch') {
       this.hapticDistAccum += stepDistPx;
-      if (this.hapticDistAccum >= profile.hapticStepPx) {
+      const nowMs = performance.now();
+      if (this.hapticDistAccum >= profile.hapticStepPx && nowMs - this.lastHapticAt >= 45) {
         this.hapticDistAccum = 0;
+        this.lastHapticAt = nowMs;
         try {
-          if (typeof navigator !== 'undefined' && navigator.vibrate) {
-            navigator.vibrate(2);
-          }
+          if (isAndroidNative()) triggerNativeHaptic(6, 40);
+          else if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate(2);
         } catch {}
       }
     }
