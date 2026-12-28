@@ -165,11 +165,16 @@ export async function encryptRoomPayload(
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const plaintext = new TextEncoder().encode(JSON.stringify(payload));
   const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+  const bytes = new Uint8Array(cipherBuf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
   const toB64 = (arr: Uint8Array) => btoa(String.fromCharCode(...arr));
   return {
     e2ee: 1,
     iv: toB64(iv),
-    ct: toB64(new Uint8Array(cipherBuf))
+    ct: btoa(bin)
   };
 }
 
@@ -203,7 +208,7 @@ interface ConnectedGuest {
 export class CollabSession {
   public role: 'host' | 'guest' = 'host';
   public roomCode = '';
-  public myId = getOrCreateDeviceId();
+  public myId = `${getOrCreateDeviceId()}-${Math.random().toString(36).slice(2, 6)}`;
   public myName = getDeviceLabel();
   public myLayerQuota = 2;
   public myLayersUsed = 0;
@@ -213,7 +218,7 @@ export class CollabSession {
   private peer: Peer | null = null;
   private hostConn: DataConnection | null = null;
   private guests = new Map<string, ConnectedGuest>();
-  private sseGuests = new Map<string, { id: string; name: string; layerQuota: number; layersUsed: number }>();
+  private sseGuests = new Map<string, { id: string; name: string; layerQuota: number; layersUsed: number; lastSeen: number }>();
   private roomEs: EventSource | null = null;
   private sseFallbackTimer: number | null = null;
   private sseRelayActive = false;
@@ -249,12 +254,34 @@ export class CollabSession {
   private postRoomSse(payload: Record<string, unknown>): void {
     if (this.destroyed || !this.roomCode) return;
     const json = JSON.stringify(payload);
-    if (json.length > 3600) return;
+    if (json.length > 3500) {
+      // Split oversized stroke packets on SSE relay instead of silently dropping them
+      if (payload.type === 'stroke' && payload.packet && typeof payload.packet === 'object') {
+        const pkt = payload.packet as CollabStrokePacket;
+        const pts = pkt.rawStroke;
+        if (Array.isArray(pts) && pts.length > 20) {
+          const step = 20;
+          for (let i = 0; i < pts.length; i += step) {
+            const slice = pts.slice(Math.max(0, i - 1), i + step);
+            this.postRoomSse({
+              ...payload,
+              msgId: this.nextMsgId(),
+              packet: { ...pkt, rawStroke: slice }
+            });
+          }
+          return;
+        }
+      }
+      console.warn('[collab] Dropped oversized SSE packet:', payload.type, json.length);
+      return;
+    }
     void fetch(`${NTFY_ROOM_PREFIX}${this.roomCode}`, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },
       body: json
-    }).catch(() => {});
+    }).catch((err) => {
+      console.warn('[collab] SSE post failed:', err);
+    });
   }
 
   private openRoomSse(onMessage: (msg: Record<string, any>) => void): void {
@@ -301,6 +328,10 @@ export class CollabSession {
       }
     ];
     if (this.role === 'host') {
+      const now = Date.now();
+      for (const [k, g] of this.sseGuests.entries()) {
+        if (now - g.lastSeen > 3 * 60 * 1000) this.sseGuests.delete(k);
+      }
       for (const g of this.guests.values()) {
         if (!g.authenticated) continue;
         list.push({
@@ -363,7 +394,8 @@ export class CollabSession {
           id: gId,
           name: String(msg.name || 'Collaborator').slice(0, 28),
           layerQuota: this.hostMaxLayersPerGuest,
-          layersUsed: 0
+          layersUsed: 0,
+          lastSeen: Date.now()
         });
         const snap = this.snapshotProvider ? await this.snapshotProvider() : null;
         if (snap) {
@@ -384,7 +416,15 @@ export class CollabSession {
         this.broadcastPeers();
         return;
       }
+      if (msg.type === 'sse-leave' && msg.fromId) {
+        if (this.sseGuests.delete(String(msg.fromId))) {
+          this.broadcastPeers();
+        }
+        return;
+      }
       if (msg.fromId && this.sseGuests.has(String(msg.fromId))) {
+        const g = this.sseGuests.get(String(msg.fromId));
+        if (g) g.lastSeen = Date.now();
         this.relayFrom(String(msg.fromId), msg);
         this.dispatchRemoteEvent(String(msg.fromId), msg);
       }
@@ -683,6 +723,9 @@ export class CollabSession {
         g.conn.send(out);
       }
     }
+    if (this.sseGuests.size > 0 && !this.sseGuests.has(senderPeerId)) {
+      this.postRoomSse(out);
+    }
   }
 
   public sendEvent(msg: Record<string, any>): void {
@@ -721,6 +764,13 @@ export class CollabSession {
   }
 
   public destroy(): void {
+    if (!this.destroyed && this.role === 'guest' && this.sseRelayActive && this.roomCode) {
+      this.postRoomSse({
+        type: 'sse-leave',
+        fromId: this.myId,
+        msgId: this.nextMsgId()
+      });
+    }
     this.destroyed = true;
     if (this.sseFallbackTimer !== null) {
       clearTimeout(this.sseFallbackTimer);
@@ -861,8 +911,9 @@ export function subscribeOpenCollabRooms(onRooms: (rooms: OpenRoomListing[]) => 
   const liveMap = new Map<string, OpenRoomListing>(lobbyRooms);
   let closed = false;
   let es: EventSource | null = null;
+  let emitTimer: number | null = null;
 
-  const emit = () => {
+  const emitNow = () => {
     if (closed) return;
     const now = Date.now();
     for (const [code, r] of liveMap.entries()) {
@@ -871,7 +922,18 @@ export function subscribeOpenCollabRooms(onRooms: (rooms: OpenRoomListing[]) => 
     onRooms(Array.from(liveMap.values()));
   };
 
+  const emitDebounced = () => {
+    if (closed || emitTimer !== null) return;
+    emitTimer = window.setTimeout(() => {
+      emitTimer = null;
+      emitNow();
+    }, 80);
+  };
+
   const pollOnce = () => {
+    if (closed) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     void fetchOpenCollabRooms().then((initial) => {
       for (const r of initial) {
         const prev = liveMap.get(r.roomCode);
@@ -879,7 +941,7 @@ export function subscribeOpenCollabRooms(onRooms: (rooms: OpenRoomListing[]) => 
           liveMap.set(r.roomCode, r);
         }
       }
-      emit();
+      emitNow();
     });
   };
   pollOnce();
@@ -889,13 +951,16 @@ export function subscribeOpenCollabRooms(onRooms: (rooms: OpenRoomListing[]) => 
     es = new EventSource(`${NTFY_LOBBY_URL}/sse?since=10m`);
     es.onmessage = (e) => {
       applyLobbyEventJson(e.data, liveMap);
-      emit();
+      emitDebounced();
     };
-  } catch {}
+  } catch (err) {
+    console.warn('[collab] Lobby SSE unavailable:', err);
+  }
 
   return () => {
     closed = true;
     clearInterval(pollTimer);
+    if (emitTimer !== null) clearTimeout(emitTimer);
     try { es?.close(); } catch {}
   };
 }
