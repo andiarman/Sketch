@@ -989,3 +989,50 @@ mod tests {
         flood_fill_rgba(img.as_mut_ptr(), 4, 4, -1, 0, 1, 2, 3, 255, 16);
     }
 }
+
+#[cfg(target_os = "android")]
+pub mod android_jni {
+    use core::ffi::c_void;
+    use super::{one_euro_filter, one_euro_reset, one_euro_set_stabilization};
+
+    #[no_mangle]
+    pub extern "C" fn Java_com_andiarman_sketch_SketchNativePlugin_nativeEngineVersion(
+        _env: *mut c_void,
+        _class: *mut c_void,
+    ) -> i32 {
+        2026
+    }
+
+    #[no_mangle]
+    pub extern "C" fn Java_com_andiarman_sketch_SketchNativePlugin_nativeOneEuroSetStabilization(
+        _env: *mut c_void,
+        _class: *mut c_void,
+        level01: f32,
+    ) {
+        one_euro_set_stabilization(level01);
+    }
+
+    #[no_mangle]
+    pub extern "C" fn Java_com_andiarman_sketch_SketchNativePlugin_nativeOneEuroReset(
+        _env: *mut c_void,
+        _class: *mut c_void,
+    ) {
+        one_euro_reset();
+    }
+
+    /// Returns two f32 values packed into a 64-bit jlong: low 32 bits = x, high 32 bits = y.
+    #[no_mangle]
+    pub extern "C" fn Java_com_andiarman_sketch_SketchNativePlugin_nativeOneEuroFilter(
+        _env: *mut c_void,
+        _class: *mut c_void,
+        x: f32,
+        y: f32,
+        ts_ms: f64,
+    ) -> i64 {
+        let mut out = [0.0f32; 2];
+        one_euro_filter(x, y, ts_ms, out.as_mut_ptr());
+        let x_bits = out[0].to_bits() as u64;
+        let y_bits = (out[1].to_bits() as u64) << 32;
+        (x_bits | y_bits) as i64
+    }
+}

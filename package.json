@@ -10,11 +10,14 @@
     "preview": "vite preview --host"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
     "vite-plugin-pwa": "^2.0.0"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
     "@floating-ui/dom": "^1.8.1",
     "@jaames/iro": "^5.5.2",
     "ag-psd": "^34.4.1",

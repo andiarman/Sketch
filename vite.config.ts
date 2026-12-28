@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
-  base: '/Sketch/',
+  base: process.env.CAPACITOR_BUILD === '1' ? './' : '/Sketch/',
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',

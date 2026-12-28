@@ -1,10 +1,12 @@
+import { initAndroidNativeBridge, isAndroidNative } from './engine/androidBridge';
 import { initWasmCore } from './engine/wasmBridge';
 import './styles/main.css';
 import { SketchApp } from './ui/app';
 
 void initWasmCore();
+void initAndroidNativeBridge();
 
-if ('serviceWorker' in navigator) {
+if (!isAndroidNative() && 'serviceWorker' in navigator) {
   let refreshing = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (refreshing) return;
