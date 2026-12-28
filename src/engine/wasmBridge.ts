@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+
 interface SketchWasmExports {
   memory: WebAssembly.Memory;
   alloc_pixel_buf(len: number): number;
@@ -100,16 +102,33 @@ let wasm: SketchWasmExports | null = null;
 let initPromise: Promise<void> | null = null;
 
 export function initWasmCore(): Promise<void> {
+  if (wasm) return Promise.resolve();
   if (initPromise) return initPromise;
+
   initPromise = (async () => {
+    const baseUrl = import.meta.env.BASE_URL || './';
+    const wasmUrl = `${baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`}sketch_core.wasm`;
     try {
-      const resp = await fetch('./sketch_core.wasm?v=76', { cache: 'no-cache' });
-      if (!resp.ok) return;
+      const resp = await fetch(wasmUrl);
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} loading ${wasmUrl}`);
+      }
+      if (typeof WebAssembly.instantiateStreaming === 'function') {
+        try {
+          const { instance } = await WebAssembly.instantiateStreaming(resp.clone(), {});
+          wasm = instance.exports as unknown as SketchWasmExports;
+          return;
+        } catch {
+          // Fallback to ArrayBuffer instantiation if MIME type is not application/wasm
+        }
+      }
       const bytes = await resp.arrayBuffer();
       const { instance } = await WebAssembly.instantiate(bytes, {});
       wasm = instance.exports as unknown as SketchWasmExports;
-    } catch {
+    } catch (err) {
       wasm = null;
+      initPromise = null; // Allow retry on transient Lie-Fi / offline recovery
+      console.warn('[wasmBridge] Failed to initialize sketch_core.wasm, using JS fallback:', err);
     }
   })();
   return initPromise;
@@ -120,19 +139,41 @@ export function getWasmCore(): SketchWasmExports | null {
 }
 
 /**
- * Detached-buffer-safe WASM linear memory view accessors.
+ * Detached-buffer-safe & alignment-safe WASM linear memory view accessors.
  * Always validates against the current `wasm.memory.buffer` after any `alloc_*` call.
  */
 export function getWasmU8View(ptr: number, len: number): Uint8Array | null {
-  if (!wasm || ptr <= 0 || len < 0) return null;
+  if (!wasm || !Number.isInteger(ptr) || ptr <= 0 || !Number.isInteger(len) || len < 0) {
+    return null;
+  }
   const buf = wasm.memory.buffer;
   if (ptr + len > buf.byteLength) return null;
   return new Uint8Array(buf, ptr, len);
 }
 
+export function getWasmClampedView(ptr: number, len: number): Uint8ClampedArray | null {
+  if (!wasm || !Number.isInteger(ptr) || ptr <= 0 || !Number.isInteger(len) || len < 0) {
+    return null;
+  }
+  const buf = wasm.memory.buffer;
+  if (ptr + len > buf.byteLength) return null;
+  return new Uint8ClampedArray(buf, ptr, len);
+}
+
 export function getWasmF32View(ptr: number, len: number): Float32Array | null {
-  if (!wasm || ptr <= 0 || len < 0) return null;
+  if (!wasm || !Number.isInteger(ptr) || ptr <= 0 || ptr % 4 !== 0 || !Number.isInteger(len) || len < 0) {
+    return null;
+  }
   const buf = wasm.memory.buffer;
   if (ptr + len * 4 > buf.byteLength) return null;
   return new Float32Array(buf, ptr, len);
+}
+
+export function getWasmU32View(ptr: number, len: number): Uint32Array | null {
+  if (!wasm || !Number.isInteger(ptr) || ptr <= 0 || ptr % 4 !== 0 || !Number.isInteger(len) || len < 0) {
+    return null;
+  }
+  const buf = wasm.memory.buffer;
+  if (ptr + len * 4 > buf.byteLength) return null;
+  return new Uint32Array(buf, ptr, len);
 }
