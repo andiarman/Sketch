@@ -1,4 +1,11 @@
-import type { AnimFrameRole, AnimPlayMode, BlendMode, CanvasMode, VectorStrokeItem } from './types';
+import type {
+  AnimFrameRole,
+  AnimPlayMode,
+  BlendMode,
+  CanvasMode,
+  PaperGrainKind,
+  VectorStrokeItem
+} from './types';
 
 const PRIMARY_DB_NAME = 'notesketch_db';
 const LEGACY_DB_NAME = 'notesketch13_db';
@@ -131,6 +138,8 @@ export interface SavedSketchPayload {
   canvasHeight?: number;
   fps?: number;
   animPlayMode?: AnimPlayMode;
+  paperGrain?: PaperGrainKind;
+  paperGrainStrength?: number;
   collabMeta?: CollabMeta;
   thumbnailBlob?: Blob;
   layers: SerializedLayer[];

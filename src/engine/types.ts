@@ -46,6 +46,11 @@ export interface BrushPreset {
   previewPressureMin?: number;
   previewPressureScale?: number;
   textureUrl?: string;
+  grainScale?: number;
+  impastoDepth?: number;
+  capillaryStrength?: number;
+  stampMode?: 'standard' | 'procedural' | 'ribbon';
+  stampAssetId?: string;
   isFlower?: boolean;
   isEraser?: boolean;
 }
@@ -114,6 +119,8 @@ export interface VectorStrokeItem {
   preset?: BrushPreset;
   color: string;
   points?: RawInputPoint[];
+  seed?: number;
+  paperGrain?: PaperGrainKind;
   flowerId?: string;
   text?: string;
   fontSize?: number;

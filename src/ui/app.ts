@@ -14,6 +14,7 @@ import {
   type HarmonyKind
 } from '../engine/colorScience';
 import { LayerManager, parseTileKey } from '../engine/layerManager';
+import { DesktopInputController } from '../engine/desktopInput';
 import { PointFilter2D } from '../engine/oneEuroFilter';
 import { computeStrokePoints } from '../engine/pressure';
 import { detectQuickShape } from '../engine/quickShape';
@@ -251,6 +252,28 @@ export class SketchApp {
     this.setupCanvases();
     this.bindPointerEvents();
     this.bindLifecycleEvents();
+
+    const desktopInput = new DesktopInputController({
+      onSelectBrush: () => this.setToolMode('brush'),
+      onSelectEraser: () => this.setToolMode('eraser'),
+      onAdjustBrushSize: (factor) => {
+        this.customSize = Math.max(1, Math.min(1200, Math.round(this.customSize * factor)));
+        this.updateSideSlidersUI();
+      },
+      onUndo: () => this.performUndo(),
+      onRedo: () => this.performRedo(),
+      onSpacePanChange: (active) => {
+        this.viewportEl.style.cursor = active ? 'grab' : '';
+      },
+      onHoverMove: (cx, cy) => {
+        if (!this.isDrawing) this.updateCrosshair(cx, cy, false);
+      },
+      onHoverLeave: () => {
+        if (!this.isDrawing) this.crosshairEl.style.display = 'none';
+      },
+      isModalOpen: () => Boolean(this.activeSheet)
+    });
+    desktopInput.attach(this.viewportEl);
 
     const hashMatch = window.location.hash.match(/^#canvas=([^&]+)/);
     if (hashMatch) {

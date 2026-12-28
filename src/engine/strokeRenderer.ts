@@ -1,4 +1,5 @@
 import { getStroke } from 'perfect-freehand';
+import { deriveStrokeSeed, mulberry32, pickMipmapSprite } from './brushMipmap';
 import {
   PROCEDURAL_FLOWERS,
   applyImpastoReliefToBuffer,
@@ -741,12 +742,8 @@ function renderStampStroke(
     }
   }
 
-  // Deterministic PRNG dari koordinat awal
-  let seed = Math.abs(Math.round(samples[0].x * 31 + samples[0].y * 17)) + 1337;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
+  // Deterministic Mulberry32 PRNG from stroke seed
+  const rand = mulberry32(deriveStrokeSeed(samples));
 
   const cumDist: number[] = [0];
   for (let i = 1; i < samples.length; i++) {
@@ -881,7 +878,7 @@ function renderStampStroke(
       stampAngle = angle + (rand() - 0.5) * 0.18;
     }
 
-    const sprite = getBrushStampSprite(shapeKind, dabColor, dabIndex % 3);
+    const sprite = pickMipmapSprite(getBrushStampSprite(shapeKind, dabColor, dabIndex % 3), dabSize);
     drawCtx.save();
     drawCtx.globalAlpha = alpha;
     drawCtx.translate(px + offX, py + offY);
@@ -897,7 +894,10 @@ function renderStampStroke(
 
     // Dual-Brush secondary texture pass
     if (dualShape && dabIndex % 2 === 0) {
-      const dualSprite = getBrushStampSprite(dualShape, dabColor, (dabIndex + 1) % 3);
+      const dualSprite = pickMipmapSprite(
+        getBrushStampSprite(dualShape, dabColor, (dabIndex + 1) % 3),
+        dabSize * 0.92
+      );
       drawCtx.globalAlpha = alpha * 0.42;
       drawCtx.rotate(0.7);
       drawCtx.drawImage(

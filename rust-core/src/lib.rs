@@ -871,26 +871,32 @@ pub extern "C" fn apply_watercolor_capillary_rgba(
     let buf = unsafe { slice::from_raw_parts_mut(ptr, w * h * 4) };
     let s = strength01.clamp(0.0, 1.0);
 
-    for y in 1..(h - 1) {
+    for y in 0..h {
+        let yu = y.saturating_sub(1);
+        let yd = (y + 1).min(h - 1);
         let row = y * w;
-        for x in 1..(w - 1) {
+        for x in 0..w {
             let idx = (row + x) * 4;
             let a = buf[idx + 3] as f32;
             if a < 6.0 {
                 continue;
             }
-            let al = buf[(row + x - 1) * 4 + 3] as f32;
-            let ar = buf[(row + x + 1) * 4 + 3] as f32;
-            let au = buf[((y - 1) * w + x) * 4 + 3] as f32;
-            let ad = buf[((y + 1) * w + x) * 4 + 3] as f32;
+            let xl = x.saturating_sub(1);
+            let xr = (x + 1).min(w - 1);
+            let al = buf[(row + xl) * 4 + 3] as f32;
+            let ar = buf[(row + xr) * 4 + 3] as f32;
+            let au = buf[(yu * w + x) * 4 + 3] as f32;
+            let ad = buf[(yd * w + x) * 4 + 3] as f32;
             let avg_n = (al + ar + au + ad) * 0.25;
             // Peak at outer wet rim where alpha transitions toward 0
             let rim = ((a - avg_n).abs() / 90.0).clamp(0.0, 1.0);
             if rim > 0.04 {
-                let dark = 1.0 - rim * s * 0.24;
-                buf[idx] = ((buf[idx] as f32) * dark).clamp(0.0, 255.0) as u8;
-                buf[idx + 1] = ((buf[idx + 1] as f32) * dark).clamp(0.0, 255.0) as u8;
-                buf[idx + 2] = ((buf[idx + 2] as f32) * dark).clamp(0.0, 255.0) as u8;
+                // Darken in approximate linear light (gamma 2.0) to avoid muddy hue shift on rims
+                let dark = (1.0 - rim * s * 0.22).max(0.5);
+                let inv_g = dark.sqrt();
+                buf[idx] = ((buf[idx] as f32) * inv_g).clamp(0.0, 255.0) as u8;
+                buf[idx + 1] = ((buf[idx + 1] as f32) * inv_g).clamp(0.0, 255.0) as u8;
+                buf[idx + 2] = ((buf[idx + 2] as f32) * inv_g).clamp(0.0, 255.0) as u8;
                 buf[idx + 3] = (a * (1.0 + rim * s * 0.28)).clamp(0.0, 255.0) as u8;
             }
         }
@@ -918,18 +924,22 @@ pub extern "C" fn apply_impasto_relief_rgba(
     let ly = -0.65f32;
     let lz = 0.52f32;
 
-    for y in 1..(h - 1) {
+    for y in 0..h {
+        let yu = y.saturating_sub(1);
+        let yd = (y + 1).min(h - 1);
         let row = y * w;
-        for x in 1..(w - 1) {
+        for x in 0..w {
             let idx = (row + x) * 4;
             let a = buf[idx + 3] as f32;
             if a < 18.0 {
                 continue;
             }
-            let hl = buf[(row + x - 1) * 4 + 3] as f32 / 255.0;
-            let hr = buf[(row + x + 1) * 4 + 3] as f32 / 255.0;
-            let hu = buf[((y - 1) * w + x) * 4 + 3] as f32 / 255.0;
-            let hd = buf[((y + 1) * w + x) * 4 + 3] as f32 / 255.0;
+            let xl = x.saturating_sub(1);
+            let xr = (x + 1).min(w - 1);
+            let hl = buf[(row + xl) * 4 + 3] as f32 / 255.0;
+            let hr = buf[(row + xr) * 4 + 3] as f32 / 255.0;
+            let hu = buf[(yu * w + x) * 4 + 3] as f32 / 255.0;
+            let hd = buf[(yd * w + x) * 4 + 3] as f32 / 255.0;
 
             let dx = (hr - hl) * 2.4 * s;
             let dy = (hd - hu) * 2.4 * s;
@@ -987,6 +997,25 @@ mod tests {
         flood_fill_rgba(img.as_mut_ptr(), 4, 4, 1, 1, 0, 0, 0, 255, 16);
         assert_eq!(&img[0..4], &[0, 0, 0, 255]);
         flood_fill_rgba(img.as_mut_ptr(), 4, 4, -1, 0, 1, 2, 3, 255, 16);
+    }
+
+    #[test]
+    fn test_capillary_and_impasto_edge_safe() {
+        let mut img = vec![0u8; 6 * 6 * 4];
+        for y in 1..5 {
+            for x in 1..5 {
+                let i = (y * 6 + x) * 4;
+                img[i] = 200;
+                img[i + 1] = 100;
+                img[i + 2] = 50;
+                img[i + 3] = 220;
+            }
+        }
+        apply_watercolor_capillary_rgba(img.as_mut_ptr(), 6, 6, 0.8);
+        apply_impasto_relief_rgba(img.as_mut_ptr(), 6, 6, 0.8);
+        // Transparent outer pixels remain completely transparent (no dark fringing)
+        assert_eq!(img[3], 0);
+        assert_eq!(img[0], 0);
     }
 }
 

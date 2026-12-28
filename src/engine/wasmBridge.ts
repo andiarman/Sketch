@@ -118,3 +118,21 @@ export function initWasmCore(): Promise<void> {
 export function getWasmCore(): SketchWasmExports | null {
   return wasm;
 }
+
+/**
+ * Detached-buffer-safe WASM linear memory view accessors.
+ * Always validates against the current `wasm.memory.buffer` after any `alloc_*` call.
+ */
+export function getWasmU8View(ptr: number, len: number): Uint8Array | null {
+  if (!wasm || ptr <= 0 || len < 0) return null;
+  const buf = wasm.memory.buffer;
+  if (ptr + len > buf.byteLength) return null;
+  return new Uint8Array(buf, ptr, len);
+}
+
+export function getWasmF32View(ptr: number, len: number): Float32Array | null {
+  if (!wasm || ptr <= 0 || len < 0) return null;
+  const buf = wasm.memory.buffer;
+  if (ptr + len * 4 > buf.byteLength) return null;
+  return new Float32Array(buf, ptr, len);
+}
