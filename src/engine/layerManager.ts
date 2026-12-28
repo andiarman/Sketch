@@ -57,7 +57,13 @@ export class LayerManager {
   readonly tilePx: number;
   layers: LayerItem[] = [];
   activeIndex = 0;
-  backgroundColor = '#ffffff';
+  backgroundColor = (() => {
+    try {
+      return localStorage.getItem('sketch_default_bg') || '#1c1f26';
+    } catch {
+      return '#1c1f26';
+    }
+  })();
   canvasMode: CanvasMode = 'infinity';
   canvasWidth = 0;
   canvasHeight = 0;
@@ -122,7 +128,7 @@ export class LayerManager {
   }
 
   private getTransformKey(t: CanvasTransform): string {
-    return `${t.scale.toFixed(4)}:${t.tx.toFixed(1)}:${t.ty.toFixed(1)}`;
+    return `${t.scale.toPrecision(6)}:${t.tx.toFixed(1)}:${t.ty.toFixed(1)}`;
   }
 
   createTileCanvas(): HTMLCanvasElement {

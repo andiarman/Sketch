@@ -664,9 +664,9 @@ function renderStampStroke(
   };
 
   const spacingRatio = preset.spacing ?? defaultSpacing[engine];
-  const baseSize = Math.max(2, preset.size);
+  const baseSize = Math.max(0.05, preset.size);
   const lodStepMul = renderScale < 0.6 ? Math.min(4.5, 1 / Math.max(0.22, renderScale)) : 1;
-  const stepDist = Math.max(1.2, baseSize * spacingRatio * lodStepMul);
+  const stepDist = Math.max(0.03, baseSize * spacingRatio * lodStepMul);
   const flow = preset.flow ?? 1;
   const scatter = preset.scatter ?? 0;
   const jitterLateral = preset.jitterLateral ?? 0;
@@ -784,7 +784,7 @@ function renderStampStroke(
         (engine === 'pencil' || engine === 'charcoal' || engine === 'pastel' ? 0.9 : 0.35);
 
     const dabSize = Math.max(
-      2,
+      0.05,
       baseSize * sizeFromPressure * taperMul * sizeJitterMul * tiltWidthMul
     );
 

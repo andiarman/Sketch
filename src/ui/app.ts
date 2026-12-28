@@ -148,7 +148,14 @@ export class SketchApp {
   private customThinning = BRUSH_PRESETS.inking.thinning;
   private customStreamline = BRUSH_PRESETS.inking.streamline;
   private customTaper = BRUSH_PRESETS.inking.taperEnd;
-  private activeColor = '#0f172a';
+  private activeColor = (() => {
+    try {
+      const bg = localStorage.getItem('sketch_default_bg') || '#1c1f26';
+      return bg.toLowerCase() === '#ffffff' || bg.toLowerCase() === '#f5efe6' ? '#0f172a' : '#f8fafc';
+    } catch {
+      return '#f8fafc';
+    }
+  })();
   private paletteColors = [...QUICK_SWATCHES];
   private activeFlowerUrl: string = ZEN_FLOWERS[0].url;
   private zenSynth = new ZenAmbientSynth();
@@ -450,7 +457,15 @@ export class SketchApp {
 
   private applyStageTransform(): void {
     const zoomBtn = document.getElementById('btn-zoom-reset');
-    if (zoomBtn) zoomBtn.textContent = `${Math.round(this.transform.scale * 100)}%`;
+    if (zoomBtn) {
+      const pct = this.transform.scale * 100;
+      zoomBtn.textContent =
+        pct >= 10000
+          ? `${(pct / 100).toFixed(0)}x`
+          : pct >= 1
+            ? `${Math.round(pct)}%`
+            : `${Number(pct.toPrecision(2))}%`;
+    }
     if (this.rafNavId === null) {
       this.rafNavId = requestAnimationFrame(() => {
         this.rafNavId = null;
@@ -671,10 +686,10 @@ export class SketchApp {
   private getActivePreset() {
     const base = getBrushPreset(this.activeBrushId);
     const isSmudge = this.toolMode === 'smudge';
-    const zoomDiv = this.dynamicBrushScaling ? Math.max(0.01, this.transform.scale) : 1;
+    const zoomDiv = this.dynamicBrushScaling ? Math.max(1e-6, this.transform.scale) : 1;
     return {
       ...base,
-      size: Math.max(0.25, this.customSize / zoomDiv),
+      size: Math.max(1e-5, this.customSize / zoomDiv),
       thinning: this.customThinning,
       streamline: this.customStreamline,
       taperStart: base.taperStart / zoomDiv,
@@ -865,7 +880,7 @@ export class SketchApp {
 
         if (this.lastPinchDist > 0) {
           const zoomFactor = dist / this.lastPinchDist;
-          const nextScale = Math.max(0.01, Math.min(50.0, this.transform.scale * zoomFactor));
+          const nextScale = Math.max(1e-6, Math.min(100000, this.transform.scale * zoomFactor));
           const ratio = nextScale / this.transform.scale;
 
           this.transform.tx = mid.x - (mid.x - this.transform.tx) * ratio + (mid.x - this.lastPinchMid.x);
@@ -930,7 +945,7 @@ export class SketchApp {
         e.preventDefault();
         if (e.ctrlKey || !e.shiftKey) {
           const factor = e.deltaY < 0 ? 1.08 : 0.92;
-          const nextScale = Math.max(0.01, Math.min(50.0, this.transform.scale * factor));
+          const nextScale = Math.max(1e-6, Math.min(100000, this.transform.scale * factor));
           const ratio = nextScale / this.transform.scale;
           const rect = this.viewportEl.getBoundingClientRect();
           const cx = e.clientX - rect.left;
@@ -2013,7 +2028,7 @@ export class SketchApp {
           const isForeign = Boolean(this.collabSession && l.ownerId && l.ownerId !== this.collabSession.myId);
           const ownerBadge = this.collabSession
             ? l.ownerId === this.collabSession.myId
-              ? '<span style="font-size:10px;color:var(--pc-accent);margin-left:6px">• Anda</span>'
+              ? '<span style="font-size:10px;color:var(--pc-accent);margin-left:6px">• You</span>'
               : l.ownerName
                 ? `<span style="font-size:10px;color:var(--pc-secondary-text);margin-left:6px">• 🔒 ${l.ownerName}</span>`
                 : ''
@@ -2055,6 +2070,20 @@ export class SketchApp {
         </div>
       </div>
       <div class="layer-list">${rows}</div>
+      <div class="pc-card-group" style="margin-top:10px">
+        <div class="setting-row" style="gap:8px;flex-wrap:wrap">
+          <span>Background Color</span>
+          <div style="display:flex;align-items:center;gap:6px">
+            ${['#1c1f26', '#24211e', '#334155', '#f5efe6', '#ffffff']
+              .map(
+                (hex) =>
+                  `<button class="pc-pill-btn" data-bg-swatch="${hex}" title="${hex}" style="width:22px;height:22px;padding:0;border-radius:999px;background:${hex};border:${this.layers.backgroundColor.toLowerCase() === hex ? '2px solid var(--pc-accent)' : '1px solid rgba(255,255,255,0.22)'}"></button>`
+              )
+              .join('')}
+            <input type="color" id="layer-bg-color" value="${this.layers.backgroundColor}" title="Custom Canvas Color" style="width:28px;height:24px;border:none;background:none;padding:0;cursor:pointer" />
+          </div>
+        </div>
+      </div>
     `;
     this.getEl('close-sheet').addEventListener('click', () => this.closeSheet());
     document.getElementById('btn-save-collab-title')?.addEventListener('click', () => {
@@ -2069,6 +2098,23 @@ export class SketchApp {
       if (!this.canEditActiveLayer()) return;
       this.layers.setOpacity(this.layers.activeIndex, Number((e.target as HTMLInputElement).value));
       this.compositeAll();
+    });
+    this.sheetPanelEl.querySelectorAll<HTMLButtonElement>('[data-bg-swatch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hex = btn.dataset.bgSwatch!;
+        this.layers.backgroundColor = hex;
+        try { localStorage.setItem('sketch_default_bg', hex); } catch {}
+        this.compositeAll();
+        this.scheduleAutoSave();
+        this.renderLayersSheet();
+      });
+    });
+    document.getElementById('layer-bg-color')?.addEventListener('input', (e) => {
+      const hex = (e.target as HTMLInputElement).value;
+      this.layers.backgroundColor = hex;
+      try { localStorage.setItem('sketch_default_bg', hex); } catch {}
+      this.compositeAll();
+      this.scheduleAutoSave();
     });
     this.getEl('btn-dup-layer').addEventListener('click', () => {
       if (!this.canEditActiveLayer()) return;
@@ -2289,7 +2335,7 @@ export class SketchApp {
         <div class="pc-card-group">
           <div class="setting-row"><span>2-Finger Tap</span><span>Undo</span></div>
           <div class="setting-row"><span>3-Finger Tap</span><span>Redo</span></div>
-          <div class="setting-row"><span>2-Finger Pinch / Drag</span><span>Zoom (5%–1200%) & Infinite Pan</span></div>
+          <div class="setting-row"><span>2-Finger Pinch / Drag</span><span>Unlimited Zoom (0.0001%–100kx) & Infinite Pan</span></div>
           <div class="setting-row"><span>Hold End of Stroke</span><span>QuickShape (Line / Circle)</span></div>
           <div class="setting-row"><span>Drag Colour Well</span><span>ColorDrop Fill</span></div>
           <div class="setting-row"><span>Long Press Canvas</span><span>Eyedropper</span></div>
