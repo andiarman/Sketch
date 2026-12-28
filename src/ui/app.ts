@@ -1428,25 +1428,21 @@ export class SketchApp {
     const query = this.brushSearchQuery.trim().toLowerCase();
 
     const heroBrushes = [
-      BRUSH_PRESETS.pencil,
-      BRUSH_PRESETS.inking,
-      BRUSH_PRESETS.marker,
-      BRUSH_PRESETS.watercolor,
-      BRUSH_PRESETS.airbrush,
-      BRUSH_PRESETS.eraser,
+      ...Object.values(BRUSH_PRESETS).slice(0, 6),
       ...PROCRAFT_SETS.flatMap((s) => s.brushes.slice(0, 2))
-    ];
+    ].filter((b) => Boolean(b && b.id));
 
-    const listBrushes = query
+    const listBrushes = (query
       ? [
           ...Object.values(BRUSH_PRESETS),
           ...PROCRAFT_SETS.flatMap((s) => s.brushes)
-        ].filter((b) => b.name.toLowerCase().includes(query))
+        ].filter((b) => b && b.name.toLowerCase().includes(query))
       : this.activeBrushSetName === 'Hero Brushes'
       ? heroBrushes
       : this.activeBrushSetName === 'Core & Zen!'
       ? Object.values(BRUSH_PRESETS)
-      : PROCRAFT_SETS.find((s) => s.name === this.activeBrushSetName)?.brushes ?? [];
+      : PROCRAFT_SETS.find((s) => s.name === this.activeBrushSetName)?.brushes ?? []
+    ).filter((b) => Boolean(b && b.id));
 
     const setTabsHtml = setNames
       .map(
