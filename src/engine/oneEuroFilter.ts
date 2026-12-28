@@ -101,8 +101,8 @@ export class PointFilter2D {
     this.level01 = Math.max(0, Math.min(1, level01));
     const w = getWasmCore();
     if (w) w.one_euro_set_stabilization(this.level01);
-    const minCutoff = 3.2 - this.level01 * 2.65;
-    const beta = 0.055 - this.level01 * 0.043;
+    const minCutoff = 3.5 - this.level01 * 2.9;
+    const beta = 0.06 - this.level01 * 0.035;
     this.fx.setParams(minCutoff, beta);
     this.fy.setParams(minCutoff, beta);
   }
@@ -123,21 +123,25 @@ export class PointFilter2D {
   }
 
   filter(x: number, y: number, timeStampMs: number, viewScale = 1): { x: number; y: number } {
+    const safeScale = Math.max(1e-6, viewScale);
     this.rawTipX = x;
     this.rawTipY = y;
-    let sx = x;
-    let sy = y;
+    // Filter in zoom-invariant CSS screen pixels so ±4500 velocity clamp & cutoffs stay identical at any zoom
+    const scrX = x * safeScale;
+    const scrY = y * safeScale;
+    let sx = scrX;
+    let sy = scrY;
     const w = getWasmCore();
     if (w) {
       const alloc = w.alloc_input_float_buf ?? w.alloc_float_buf;
       const outPtr = alloc(2);
-      w.one_euro_filter(x, y, timeStampMs, outPtr);
+      w.one_euro_filter(scrX, scrY, timeStampMs, outPtr);
       const view = new Float32Array(w.memory.buffer, outPtr, 2);
-      sx = view[0];
-      sy = view[1];
+      sx = view[0] / safeScale;
+      sy = view[1] / safeScale;
     } else {
-      sx = this.fx.filter(x, timeStampMs);
-      sy = this.fy.filter(y, timeStampMs);
+      sx = this.fx.filter(scrX, timeStampMs) / safeScale;
+      sy = this.fy.filter(scrY, timeStampMs) / safeScale;
     }
 
     if (!this.hasNib) {
@@ -149,8 +153,7 @@ export class PointFilter2D {
 
     // 2026 Weighted Stabilization: Pulled-String (Lazy Mouse) + Critically Damped Mass
     if (this.level01 > 0.05) {
-      const lazyRadius =
-        this.level01 > 0.3 ? ((this.level01 - 0.3) * 18) / Math.max(0.2, viewScale) : 0;
+      const lazyRadius = this.level01 > 0.3 ? ((this.level01 - 0.3) * 18) / safeScale : 0;
       const dx = sx - this.nibX;
       const dy = sy - this.nibY;
       const dist = Math.hypot(dx, dy);

@@ -838,15 +838,19 @@ function renderStampStroke(
         const underAlpha = Math.min(1, res[3]);
         if (underAlpha > 0.05) {
           const mix = wetMix * underAlpha;
-          // 2026 Kubelka-Munk Subtractive Pigment Mixing (natural greens from yellow+blue)
+          // 2026 Linear-Space Kubelka-Munk Subtractive Pigment Mixing (sRGB <-> Linear + [0.001, 0.999] clamp)
+          const srgbToLin = (u: number): number =>
+            u <= 0.04045 ? u / 12.92 : Math.pow((u + 0.055) / 1.055, 2.4);
+          const linToSrgb = (l: number): number =>
+            l <= 0.0031308 ? 12.92 * l : 1.055 * Math.pow(l, 1 / 2.4) - 0.055;
           const kmMix = (c1: number, c2: number): number => {
-            const r1 = Math.max(0.02, Math.min(0.98, c1 / 255));
-            const r2 = Math.max(0.02, Math.min(0.98, c2 / 255));
+            const r1 = Math.max(0.001, Math.min(0.999, srgbToLin(c1 / 255)));
+            const r2 = Math.max(0.001, Math.min(0.999, srgbToLin(c2 / 255)));
             const ks1 = ((1 - r1) * (1 - r1)) / (2 * r1);
             const ks2 = ((1 - r2) * (1 - r2)) / (2 * r2);
             const ks = ks1 * (1 - mix) + ks2 * mix;
             const rOut = 1 + ks - Math.sqrt(ks * ks + 2 * ks);
-            return Math.max(0, Math.min(255, rOut * 255));
+            return Math.max(0, Math.min(255, linToSrgb(Math.max(0, Math.min(1, rOut))) * 255));
           };
           carryR = kmMix(carryR, res[0]);
           carryG = kmMix(carryG, res[1]);

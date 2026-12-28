@@ -314,6 +314,11 @@ export function startSenderSession(
 
             for (let i = 0; i < totalChunks; i++) {
               if (destroyed) return;
+              // WebRTC SCTP backpressure guard: pause if bufferedAmount exceeds 512 KB
+              const dc = (conn as unknown as { dataChannel?: RTCDataChannel }).dataChannel;
+              if (dc && dc.bufferedAmount > 512 * 1024) {
+                await new Promise<void>((res) => setTimeout(res, 12));
+              }
               const start = i * CHUNK_SIZE;
               const end = Math.min(bundle.byteLength, start + CHUNK_SIZE);
               const slice = bundle.slice(start, end);

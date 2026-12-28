@@ -805,15 +805,46 @@ pub extern "C" fn decimate_stroke_lod_wasm(
     let mut kept = 1usize;
     let mut last_x = inp[0];
     let mut last_y = inp[1];
+    let mut last_p = inp[2];
+    let mut prev_dir_x = 0.0f32;
+    let mut prev_dir_y = 0.0f32;
+    let mut has_dir = false;
+
     for i in 1..(count - 1) {
         let b = i * 3;
-        let dx = inp[b] - last_x;
-        let dy = inp[b + 1] - last_y;
-        if dx * dx + dy * dy >= min_dist_sq {
+        let x = inp[b];
+        let y = inp[b + 1];
+        let p = inp[b + 2];
+        let dx = x - last_x;
+        let dy = y - last_y;
+        let d2 = dx * dx + dy * dy;
+
+        let mut keep = d2 >= min_dist_sq || (p - last_p).abs() >= 0.14;
+        if !keep && d2 > 0.25 {
+            let inv_d = 1.0 / d2.sqrt();
+            let ux = dx * inv_d;
+            let uy = dy * inv_d;
+            if has_dir {
+                // Preserve sharp corners (angle > ~28 deg => dot < 0.88)
+                let dot = ux * prev_dir_x + uy * prev_dir_y;
+                if dot < 0.88 {
+                    keep = true;
+                }
+            }
+        }
+
+        if keep {
+            if d2 > 1e-4 {
+                let inv_d = 1.0 / d2.sqrt();
+                prev_dir_x = dx * inv_d;
+                prev_dir_y = dy * inv_d;
+                has_dir = true;
+            }
             out[kept] = i as u32;
             kept += 1;
-            last_x = inp[b];
-            last_y = inp[b + 1];
+            last_x = x;
+            last_y = y;
+            last_p = p;
         }
     }
     out[kept] = (count - 1) as u32;
@@ -916,5 +947,45 @@ pub extern "C" fn apply_impasto_relief_rgba(
             buf[idx + 1] = ((buf[idx + 1] as f32) + shade).clamp(0.0, 255.0) as u8;
             buf[idx + 2] = ((buf[idx + 2] as f32) + shade).clamp(0.0, 255.0) as u8;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_decimate_lod_preserves_pressure_peak_and_endpoints() {
+        let pts: [f32; 9] = [0.0, 0.0, 0.5, 5.0, 0.0, 0.5, 5.0, 5.0, 0.5];
+        let mut out = [0u32; 3];
+        let kept = decimate_stroke_lod_wasm(pts.as_ptr(), 3, 100.0, out.as_mut_ptr());
+        assert_eq!(kept, 2);
+        assert_eq!(out[0], 0);
+        assert_eq!(out[1], 2);
+
+        let pts_p: [f32; 9] = [0.0, 0.0, 0.2, 1.0, 0.0, 0.9, 2.0, 0.0, 0.2];
+        let kept_p = decimate_stroke_lod_wasm(pts_p.as_ptr(), 3, 100.0, out.as_mut_ptr());
+        assert_eq!(kept_p, 3);
+        assert_eq!(out, [0, 1, 2]);
+    }
+
+    #[test]
+    fn test_one_euro_filter_basic() {
+        one_euro_reset();
+        one_euro_set_stabilization(0.5);
+        let mut out = [0.0f32; 2];
+        one_euro_filter(10.0, 20.0, 0.0, out.as_mut_ptr());
+        assert_eq!(out, [10.0, 20.0]);
+        one_euro_filter(12.0, 24.0, 16.0, out.as_mut_ptr());
+        assert!(out[0] > 10.0 && out[0] <= 12.0);
+        assert!(out[1] > 20.0 && out[1] <= 24.0);
+    }
+
+    #[test]
+    fn test_flood_fill_bounds() {
+        let mut img = vec![255u8; 4 * 4 * 4];
+        flood_fill_rgba(img.as_mut_ptr(), 4, 4, 1, 1, 0, 0, 0, 255, 16);
+        assert_eq!(&img[0..4], &[0, 0, 0, 255]);
+        flood_fill_rgba(img.as_mut_ptr(), 4, 4, -1, 0, 1, 2, 3, 255, 16);
     }
 }
